@@ -73,9 +73,49 @@ def generate_launch_description():
         condition=IfCondition(start_rviz),
     )
 
+    scan_front_static_tf = Node(
+        package='tf2_ros',
+        executable='static_transform_publisher',
+        arguments=[
+            '0.221', '0.0', '0.1404', '0', '0', '0',
+            'tugbot',
+            'tugbot/scan_front/scan_front',
+        ],
+        output='screen',
+    )
+
+    scan_back_static_tf = Node(
+        package='tf2_ros',
+        executable='static_transform_publisher',
+        arguments=[
+            '-0.2075', '0.0', '0.205', '0', '0', '3.141592654',
+            'tugbot',
+            'tugbot/scan_back/scan_back',
+        ],
+        output='screen',
+    )
+
+    scan_omni_static_tf = Node(
+        package='tf2_ros',
+        executable='static_transform_publisher',
+        arguments=[
+            '-0.1855', '0.0', '0.5318', '0', '0', '0',
+            'tugbot',
+            'tugbot/scan_omni/scan_omni',
+        ],
+        output='screen',
+    )
+
     delayed_start = TimerAction(
         period=5.0,
-        actions=[spawn_tugbot, bridge, rviz],
+        actions=[
+            scan_front_static_tf,
+            scan_back_static_tf,
+            scan_omni_static_tf,
+            spawn_tugbot,
+            bridge,
+            rviz,
+        ],
     )
 
     return LaunchDescription([

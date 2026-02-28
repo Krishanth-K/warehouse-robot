@@ -28,8 +28,10 @@ Visualization Manager:
       Show Names: true
     - Alpha: 1
       Class: rviz_default_plugins/LaserScan
+      Decay Time: 0
       Enabled: true
       Name: Scan Front
+      Queue Size: 500
       Size (m): 0.05
       Style: Points
       Topic:
@@ -42,8 +44,10 @@ Visualization Manager:
       Use rainbow: true
     - Alpha: 1
       Class: rviz_default_plugins/LaserScan
+      Decay Time: 0
       Enabled: true
       Name: Scan Back
+      Queue Size: 500
       Size (m): 0.05
       Style: Points
       Topic:
@@ -56,8 +60,10 @@ Visualization Manager:
       Use rainbow: true
     - Alpha: 1
       Class: rviz_default_plugins/LaserScan
+      Decay Time: 0
       Enabled: true
       Name: Scan Omni
+      Queue Size: 500
       Size (m): 0.03
       Style: Points
       Topic:
@@ -70,8 +76,10 @@ Visualization Manager:
       Use rainbow: true
     - Alpha: 1
       Class: rviz_default_plugins/PointCloud2
-      Enabled: true
+      Decay Time: 0
+      Enabled: false
       Name: Scan Omni Points
+      Queue Size: 500
       Size (Pixels): 2
       Style: Flat Squares
       Topic:
@@ -85,7 +93,7 @@ Visualization Manager:
   Enabled: true
   Global Options:
     Background Color: 48; 48; 48
-    Fixed Frame: tugbot/scan_front/scan_front
+    Fixed Frame: tugbot
     Frame Rate: 30
   Name: root
   Tools:
