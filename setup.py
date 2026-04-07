@@ -17,6 +17,7 @@ setup(
         (os.path.join('share', package_name, 'description'), glob('description/*.urdf')),
         (os.path.join('share', package_name, 'config'), glob('config/*.yaml') + glob('config/*.rviz')),
         (os.path.join('share', package_name, 'worlds'), glob('worlds/*.sdf') + glob('worlds/*.world')),
+        (os.path.join('share', package_name, 'ontology'), glob('ontology/*.owl')),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
@@ -27,7 +28,9 @@ setup(
     tests_require=['pytest'],
     entry_points={
         'console_scripts': [
-            'twist_stamper = startover.twist_stamper:main'
+            'twist_stamper = startover.twist_stamper:main',
+            'send_goal = startover.send_goal:main',
+            'ontology_node = startover.ontology_node:main'
         ],
     },
 )

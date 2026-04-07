@@ -26,7 +26,7 @@ slam_toolbox:
     minimum_time_interval: 0.2
     transform_timeout: 1.0
     tf_buffer_duration: 30.
-    stack_size_to_use: 40000000
+    stack_size_to_use: 0
     enable_interactive_mode: true
 
     # General Parameters
