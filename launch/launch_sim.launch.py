@@ -22,7 +22,7 @@ def generate_launch_description():
     )
 
     # Gazebo Sim
-    world_file = os.path.join(get_package_share_directory(package_name), 'worlds', 'empty.world')
+    world_file = os.path.join(get_package_share_directory(package_name), 'worlds', 'warehouse.world')
     gazebo_ros_gz_sim_path = get_package_share_directory('ros_gz_sim')
     gazebo = IncludeLaunchDescription(
                 PythonLaunchDescriptionSource([os.path.join(
@@ -34,17 +34,16 @@ def generate_launch_description():
     spawn_entity = Node(package='ros_gz_sim', executable='create',
                         arguments=['-topic', 'robot_description',
                                    '-name', 'my_bot',
-                                   '-z', '0.1'],
+                                   '-z', '0.15'],
                         output='screen')
 
-    # Bridge for clock, lidar, and joint states
+    # Bridge for clock and lidar
     bridge = Node(
         package='ros_gz_bridge',
         executable='parameter_bridge',
         arguments=[
             '/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
             '/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan',
-            '/joint_states@sensor_msgs/msg/JointState[gz.msgs.Model',
             '/scan/points@sensor_msgs/msg/PointCloud2[gz.msgs.PointCloudPacked',
         ],
         output='screen'
@@ -54,13 +53,14 @@ def generate_launch_description():
     diff_drive_spawner = Node(
         package="controller_manager",
         executable="spawner",
-        arguments=["diff_cont"],
+        arguments=["diff_cont", "--controller-manager", "/controller_manager"],
+        parameters=[{'use_sim_time': True}]
     )
 
     joint_broad_spawner = Node(
         package="controller_manager",
         executable="spawner",
-        arguments=["joint_broad"],
+        arguments=["joint_broad", "--controller-manager", "/controller_manager"],
     )
 
     # Delay controller spawners until after spawn
