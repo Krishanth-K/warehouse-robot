@@ -27,6 +27,7 @@ setup(
     tests_require=['pytest'],
     entry_points={
         'console_scripts': [
+            'twist_stamper = startover.twist_stamper:main'
         ],
     },
 )

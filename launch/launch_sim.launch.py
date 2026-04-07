@@ -78,11 +78,23 @@ def generate_launch_description():
         )
     )
 
+    # Twist Stamper
+    twist_stamper = Node(
+        package='startover',
+        executable='twist_stamper',
+        name='twist_stamper',
+        remappings=[
+            ('cmd_vel_in', '/cmd_vel'),
+            ('cmd_vel_out', '/diff_cont/cmd_vel')
+        ]
+    )
+
     return LaunchDescription([
         rsp,
         gazebo,
         spawn_entity,
         bridge,
         delayed_diff_drive_spawner,
-        delayed_joint_broad_spawner
+        delayed_joint_broad_spawner,
+        twist_stamper
     ])
