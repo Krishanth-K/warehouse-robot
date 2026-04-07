@@ -22,11 +22,12 @@ def generate_launch_description():
     )
 
     # Gazebo Sim
+    world_file = os.path.join(get_package_share_directory(package_name), 'worlds', 'empty.world')
     gazebo_ros_gz_sim_path = get_package_share_directory('ros_gz_sim')
     gazebo = IncludeLaunchDescription(
                 PythonLaunchDescriptionSource([os.path.join(
                     gazebo_ros_gz_sim_path, 'launch', 'gz_sim.launch.py')]),
-                launch_arguments={'gz_args': '-r empty.sdf'}.items()
+                launch_arguments={'gz_args': ['-r ', world_file]}.items()
              )
 
     # Spawn Robot
@@ -36,13 +37,16 @@ def generate_launch_description():
                                    '-z', '0.1'],
                         output='screen')
 
-    # Bridge for clock and other topics
-    # Note: gz_ros2_control handles cmd_vel and odom if configured,
-    # but we still need clock for everything to work in ROS.
+    # Bridge for clock, lidar, and joint states
     bridge = Node(
         package='ros_gz_bridge',
         executable='parameter_bridge',
-        arguments=['/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock'],
+        arguments=[
+            '/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
+            '/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan',
+            '/joint_states@sensor_msgs/msg/JointState[gz.msgs.Model',
+            '/scan/points@sensor_msgs/msg/PointCloud2[gz.msgs.PointCloudPacked',
+        ],
         output='screen'
     )
 

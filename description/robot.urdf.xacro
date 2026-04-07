@@ -10,6 +10,8 @@
     <xacro:if value="$(arg use_ros2_control)">
         <xacro:include filename="ros2_control.xacro" />
     </xacro:if>
-    <!-- We won't add sensors yet, just the core robot -->
+
+    <xacro:include filename="lidar.xacro" />
+    <xacro:include filename="ultrasonic.xacro" />
     
 </robot>
