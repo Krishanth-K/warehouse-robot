@@ -1,0 +1,124 @@
+
+Prefix: owl:  <http://www.w3.org/2002/07/owl#>
+Prefix: rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+Prefix: rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+Prefix: xml:  <http://www.w3.org/XML/1998/namespace>
+Prefix: xsd:  <http://www.w3.org/2001/XMLSchema#>
+
+Prefix: tlo:  <file://tlo#>
+Prefix: nep:  <file://nep>
+Prefix: ewhr: <file://ewhr#>
+
+Ontology: <file://~/Documents/AI-ontologies/ERAS-EWHR-owl-manchester-axioms2.owl>
+Import:   <file://~/Documents/AI-ontologies/ERAS-NEP-owl-manchester-axioms.owl>
+Import:   <file://~/Documents/AI-ontologies/ERAS-TLO-owl-manchester-axioms.owl>
+
+Annotations:
+        rdfs:comment "An example definition of ERAS-EWHR concepts and relationships into OWL Axioms usin Manchester OWL syntax"
+AnnotationProperty:  rdfs:comment
+
+# ====================================================================
+#  EWHR CLASS M1 Model Extension for EWHR concepts
+# ====================================================================
+
+Class: ewhr:Agent   SubClassOf: nep:Agent
+Class: ewhr:Robot   SubClassOf: nep:Robot
+Class: ewhr:Worker  SubClassOf: nep:Agent
+
+Class: ewhr:Situation     SubClassOf: nep:Situation
+Class: ewhr:AgentPlan     SubClassOf: nep:AgentPlan
+Class: ewhr:PlanAction    SubClassOf: nep:PlanAction
+Class: ewhr:AgentAction   SubClassOf: nep:AgentAction
+       			  that ewhr:has_precondition min 1 ewhr:Situation
+
+Class: ewhr:Fact	    SubClassOf: tlo:Description
+Class: ewhr:WarehouseArea   SubClassOf: tlo:SpatioTemporalPlace
+Class: ewhr:WarehouseObject SubClassOf: tlo:Object
+Class: ewhr:Warehouse	    SubClassOf: tlo:Object
+       			    that ewhr:configured_with min 1 ewhr:WarehouseObject
+			    and  ewhr:has_floor_plan_with min 1 ewhr:WarehouseArea
+
+Class: ewhr:Container	    SubClassOf: ewhr:WarehouseObject
+Class: ewhr:Storage	    SubClassOf: ewhr:WarehouseObject
+Class: ewhr:AssemblyLine    SubClassOf: ewhr:WarehouseObject
+Class: ewhr:Forklift	    SubClassOf: ewhr:WarehouseObject
+Class: ewhr:Aisle	    SubClassOf: ewhr:WarehouseObject
+
+Class: ewhr:NormCollection     SubClassOf: tlo:Collective
+Class: ewhr:Norm	       SubClassOf: nep:Norm
+Class: ewhr:DeontologicalNorm  SubClassOf: ewhr:Norm
+Class: ewhr:Obligation	       SubClassOf: ewhr:DeontologicalNorm
+Class: ewhr:Prohibition	       SubClassOf: ewhr:DeontologicalNorm
+Class: ewhr:Permission	       SubClassOf: ewhr:DeontologicalNorm
+
+Class: ewhr:area_types      SubClassOf: nep:EnumDataTypes
+Class: ewhr:situation_type  SubClassOf: nep:EnumDataTypes
+
+# ====================================================================
+#  EWHR Enumerated Data Instances
+# ====================================================================
+
+Individual: ewhr:open_space           Types: ewhr:area_types
+Individual: ewhr:restricted_area      Types: ewhr:area_types
+Individual: ewhr:action_precondition  Types: ewhr:situation_type
+Individual: ewhr:agent_goal	      Types: ewhr:situation_type
+
+# ====================================================================
+#  EWHR CLASS M1 Model Extension for EWHR relationships
+# ====================================================================
+
+DataType:     nep:string
+	      EquivalentTo: xsd:string
+
+DataProperty: ewhr:is_active
+	      Domain: ewhr:AgentPlan
+	      Range:  xsd:boolean
+
+DataProperty: ewhr:name
+	      Domain: ewhr:AgentPlan
+	      Range:  xsd:string
+
+ObjectProperty: ewhr:has_action_goal
+		Domain:  ewhr:AgentAction
+		Range:	 ewhr:Situation
+
+ObjectProperty: ewhr:activated_by
+		Domain:  ewhr:AgentAction
+		Range:	 tlo:Event
+
+ObjectProperty: ewhr:area_type
+		Domain:  ewhr:WarehouseArea
+		Range:	 ewhr:area_types
+
+ObjectProperty: ewhr:configured_with
+		Domain:  ewhr:Warehouse
+		Range:	 ewhr:WarehouseObject
+
+ObjectProperty: ewhr:establishes
+		Domain:  ewhr:AgentAction
+		Range:	 ewhr:Fact
+
+ObjectProperty: ewhr:has_precondition
+		Domain:  ewhr:AgentAction
+		Range:	 ewhr:Situation
+
+ObjectProperty: ewhr:has_postcondition
+		Domain:  ewhr:AgentAction
+		Range:	 ewhr:Situation
+
+ObjectProperty: ewhr:involves_norms_in
+		Domain:  ewhr:Situation
+		Range:	 ewhr:NormCollection
+
+ObjectProperty: ewhr:has_floor_plan_with
+		Domain:  ewhr:Warehouse
+		Range:	 ewhr:WarehouseArea
+
+ObjectProperty: ewhr:situation_type_prop
+		Domain:  ewhr:Situation
+		Range:	 ewhr:situation_type
+
+# ====================================================================
+#  EWHR M0 Object Model Instances - defined in separate file
+# ====================================================================
+

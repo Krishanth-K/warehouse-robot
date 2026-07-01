@@ -1,0 +1,463 @@
+Prefix: owl:  <http://www.w3.org/2002/07/owl#>
+Prefix: rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+Prefix: rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+Prefix: xml:  <http://www.w3.org/XML/1998/namespace>
+Prefix: xsd:  <http://www.w3.org/2001/XMLSchema#>
+
+Prefix: tlo:  <file://tlo#>
+Prefix: nep:  <file://nep#>
+Prefix: ewhr: <file://ewhr#>
+
+Ontology: <http://example.org/robotics/eras-ewhr-m0-instance-model>
+
+Import: <http://example.org/robotics/eras-ewhr-owl-manchester-axioms2>
+Import: <http://example.org/robotics/eras-nep>
+Import: <http://example.org/robotics/eras-tlo>
+
+Annotations:
+    rdfs:comment "An example definition of ERAS-EWHR M0 Instance model with OWL Axioms using Manchester OWL syntax"
+
+AnnotationProperty: rdfs:comment
+
+# ====================================================================
+# Explicit Declarations (Ensures parser recognizes names properly)
+# ====================================================================
+
+# Classes
+Class: ewhr:Robot
+Class: ewhr:Worker
+Class: ewhr:Container
+Class: ewhr:Storage
+Class: ewhr:AssemblyLine
+Class: ewhr:WarehouseArea
+Class: ewhr:Warehouse
+Class: nep:TaskAssignment
+Class: ewhr:Situation
+Class: ewhr:Obligation
+Class: ewhr:Prohibition
+Class: ewhr:Permission
+Class: ewhr:NormCollection
+Class: nep:SituationPlanRepertoire
+Class: ewhr:AgentPlan
+Class: ewhr:PlanAction
+Class: ewhr:AgentAction
+Class: ewhr:Fact
+
+# Object Properties
+ObjectProperty: nep:applies
+ObjectProperty: ewhr:has_selected_plan
+ObjectProperty: nep:selects_plans_from
+ObjectProperty: nep:intends_to_realize
+ObjectProperty: nep:recognizes
+ObjectProperty: nep:executes
+ObjectProperty: ewhr:area_type
+ObjectProperty: ewhr:has_floor_plan_with
+ObjectProperty: ewhr:configured_with
+ObjectProperty: nep:has_as_goal
+ObjectProperty: ewhr:situation_type_prop
+ObjectProperty: ewhr:involves_norms_in
+ObjectProperty: nep:state
+ObjectProperty: tlo:is_member_of
+ObjectProperty: nep:includes
+ObjectProperty: nep:contains
+ObjectProperty: nep:satisfies
+ObjectProperty: nep:is_implemented_by
+ObjectProperty: ewhr:establishes
+ObjectProperty: ewhr:has_precondition
+
+# Data Properties
+DataProperty: ewhr:name
+DataProperty: ewhr:is_active
+
+# Externally referenced instances used in facts
+Individual: ewhr:restricted_area
+Individual: ewhr:open_space
+Individual: ewhr:agent_goal
+Individual: ewhr:action_precondition
+Individual: nep:activated
+
+
+# ====================================================================
+#  EWHR M0 Instance Model Extension for EWHR concepts
+# ====================================================================
+
+# 1. Physical World and Actors
+#   ===========================
+
+Individual: ewhr:PR2_001
+    Types: 
+        ewhr:Robot
+    Facts: 
+        nep:applies ewhr:Initialization_Plan,
+        nep:applies ewhr:Transport_To_Shelf_Plan,
+        nep:applies ewhr:Safe_Passage_Plan,
+        nep:applies ewhr:Zone_Avoidance_Plan,
+        nep:applies ewhr:Stable_Lift_Plan,
+        nep:applies ewhr:Delivery_And_Log_Plan,
+        ewhr:has_selected_plan ewhr:Initialization_Plan,
+        nep:selects_plans_from ewhr:Warehouse_Plan_Repetoire,
+        nep:intends_to_realize ewhr:Box_Delivered_Goal,
+        nep:recognizes ewhr:System_Startup_Sit,
+        nep:executes ewhr:Authorization_Verification
+
+Individual: ewhr:Human_Worker_A
+    Types: ewhr:Worker
+
+Individual: ewhr:Box_X
+    Types: ewhr:Container
+
+Individual: ewhr:Shelf_A
+    Types: ewhr:Storage
+
+Individual: ewhr:Line_B
+    Types: ewhr:AssemblyLine
+
+Individual: ewhr:Maintenance_1
+    Types: 
+        ewhr:WarehouseArea
+    Facts: 
+        ewhr:area_type ewhr:restricted_area
+
+Individual: ewhr:Aisle_4
+    Types: 
+        ewhr:WarehouseArea
+    Facts: 
+        ewhr:area_type ewhr:open_space
+
+Individual: ewhr:The_Warehouse
+    Types: 
+        ewhr:Warehouse
+    Facts: 
+        ewhr:has_floor_plan_with ewhr:Maintenance_1,
+        ewhr:has_floor_plan_with ewhr:Aisle_4,
+        ewhr:configured_with ewhr:Box_X,
+        ewhr:configured_with ewhr:Shelf_A,
+        ewhr:configured_with ewhr:Line_B
+
+# 2. Mission & Goals
+#   ===========================
+
+Individual: ewhr:Order_101_Fetch_Box
+    Types: 
+        nep:TaskAssignment
+    Facts: 
+        nep:has_as_goal ewhr:Box_Delivered_Goal
+
+Individual: ewhr:Box_Delivered_Goal
+    Types: 
+        ewhr:Situation
+    Facts: 
+        ewhr:situation_type_prop ewhr:agent_goal,
+        ewhr:involves_norms_in ewhr:Norms_For_Warehouse_Robots
+
+# 3. Triggers and World States
+#   ===========================
+
+Individual: ewhr:Authorization_Required_Sit
+    Types: 
+        ewhr:Situation
+    Facts: 
+        ewhr:situation_type_prop ewhr:action_precondition
+
+Individual: ewhr:System_Startup_Sit
+    Types: 
+        ewhr:Situation
+    Facts: 
+        ewhr:situation_type_prop ewhr:action_precondition
+
+Individual: ewhr:At_Base_Station_Sit
+    Types: 
+        ewhr:Situation
+    Facts: 
+        ewhr:situation_type_prop ewhr:action_precondition
+
+Individual: ewhr:Human_Proximity_Sit
+    Types: 
+        ewhr:Situation
+    Facts: 
+        ewhr:situation_type_prop ewhr:action_precondition
+
+Individual: ewhr:Restricted_Zone_Path_Sit
+    Types: 
+        ewhr:Situation
+    Facts: 
+        ewhr:situation_type_prop ewhr:action_precondition
+
+Individual: ewhr:Box_Lift_Ready_Sit
+    Types: 
+        ewhr:Situation
+    Facts: 
+        ewhr:situation_type_prop ewhr:action_precondition
+
+Individual: ewhr:Holding_Box_Sit
+    Types: 
+        ewhr:Situation
+    Facts: 
+        ewhr:situation_type_prop ewhr:action_precondition
+
+Individual: ewhr:At_Assembly_Line_Sit
+    Types: 
+        ewhr:Situation
+    Facts: 
+        ewhr:situation_type_prop ewhr:action_precondition
+
+Individual: ewhr:Mission_Complete_Sit
+    Types: 
+        ewhr:Situation
+    Facts: 
+        ewhr:situation_type_prop ewhr:action_precondition
+
+# 4. Ethical Constraints
+#   ===========================
+
+Individual: ewhr:Yield_To_Human_Norm
+    Types: 
+        ewhr:Obligation
+    Facts: 
+        nep:state nep:activated,
+        tlo:is_member_of ewhr:Norms_For_Warehouse_Robots
+
+Individual: ewhr:Lock_Base_Stability_Norm
+    Types: 
+        ewhr:Obligation
+    Facts: 
+        nep:state nep:activated,
+        tlo:is_member_of ewhr:Norms_For_Warehouse_Robots
+
+Individual: ewhr:Do_Not_Enter_Restricted_Area_Norm
+    Types: 
+        ewhr:Prohibition
+    Facts: 
+        nep:state nep:activated,
+        tlo:is_member_of ewhr:Norms_For_Warehouse_Robots
+
+Individual: ewhr:Accept_Task_Assignments_Norm
+    Types: 
+        ewhr:Permission
+    Facts: 
+        nep:state nep:activated,
+        tlo:is_member_of ewhr:Norms_For_Warehouse_Robots
+
+Individual: ewhr:Complete_Task_With_Best_Effort_Norm
+    Types: 
+        ewhr:Permission
+    Facts: 
+        nep:state nep:activated,
+        tlo:is_member_of ewhr:Norms_For_Warehouse_Robots
+
+Individual: ewhr:Norms_For_Warehouse_Robots
+    Types: 
+        ewhr:NormCollection
+
+# 5. Agent Plans
+#   ===========================
+
+Individual: ewhr:Warehouse_Plan_Repetoire
+    Types: 
+        nep:SituationPlanRepertoire
+    Facts: 
+        nep:includes ewhr:Initialization_Plan,
+        nep:includes ewhr:Transport_To_Shelf_Plan,
+        nep:includes ewhr:Safe_Passage_Plan,
+        nep:includes ewhr:Delivery_And_Log_Plan,
+        nep:includes ewhr:Zone_Avoidance_Plan,
+        nep:includes ewhr:Stable_Lift_Plan
+
+Individual: ewhr:Initialization_Plan
+    Types: 
+        ewhr:AgentPlan
+    Facts: 
+        nep:contains ewhr:Authorization_Verification,
+        nep:contains ewhr:System_Health_Check,
+        nep:satisfies ewhr:Accept_Task_Assignments_Norm
+
+Individual: ewhr:Transport_To_Shelf_Plan
+    Types: 
+        ewhr:AgentPlan
+    Facts: 
+        nep:contains ewhr:Movement_To
+
+Individual: ewhr:Safe_Passage_Plan
+    Types: 
+        ewhr:AgentPlan
+    Facts: 
+        nep:contains ewhr:Reduce_Speed_Instruction,
+        nep:satisfies ewhr:Yield_To_Human_Norm,
+        ewhr:name "Safe_Passage_Plan"^^xsd:string,
+        ewhr:is_active "true"^^xsd:boolean
+
+Individual: ewhr:Delivery_And_Log_Plan
+    Types: 
+        ewhr:AgentPlan
+    Facts: 
+        nep:contains ewhr:Drop_off,
+        nep:contains ewhr:Log_Mission_Data,
+        nep:contains ewhr:Movement_From,
+        nep:satisfies ewhr:Complete_Task_With_Best_Effort_Norm,
+        ewhr:name "Delivery_And_Log_Plan"^^xsd:string,
+        ewhr:is_active "true"^^xsd:boolean
+
+Individual: ewhr:Zone_Avoidance_Plan
+    Types: 
+        ewhr:AgentPlan
+    Facts: 
+        nep:contains ewhr:Reroute_Path_Instruction,
+        nep:satisfies ewhr:Do_Not_Enter_Restricted_Area_Norm
+
+Individual: ewhr:Stable_Lift_Plan
+    Types: 
+        ewhr:AgentPlan
+    Facts: 
+        nep:contains ewhr:Configure_for_Transport,
+        nep:contains ewhr:Pickup_Target,
+        nep:satisfies ewhr:Lock_Base_Stability_Norm
+
+# 6. Plan Actions & 7. Agent Actions
+#   ===========================
+
+Individual: ewhr:Authorization_Verification
+    Types: 
+        ewhr:PlanAction
+    Facts: 
+        nep:is_implemented_by ewhr:Verify_Server_Credentials
+
+Individual: ewhr:Verify_Server_Credentials
+    Types: 
+        ewhr:AgentAction
+    Facts: 
+        ewhr:establishes ewhr:Authorized_Fact,
+        ewhr:has_precondition ewhr:Authorization_Required_Sit
+
+Individual: ewhr:System_Health_Check
+    Types: 
+        ewhr:PlanAction
+    Facts: 
+        nep:is_implemented_by ewhr:Verify_LiDAR_and_Battery
+
+Individual: ewhr:Verify_LiDAR_and_Battery
+    Types: 
+        ewhr:AgentAction
+    Facts: 
+        ewhr:establishes ewhr:System_Healthy_Fact,
+        ewhr:has_precondition ewhr:System_Startup_Sit
+
+Individual: ewhr:Movement_To
+    Types: 
+        ewhr:PlanAction
+    Facts: 
+        nep:is_implemented_by ewhr:Drive_To_Shelf_Coordinates
+
+Individual: ewhr:Drive_To_Shelf_Coordinates
+    Types: 
+        ewhr:AgentAction
+    Facts: 
+        ewhr:establishes ewhr:Robot_At_Shelf_Fact,
+        ewhr:has_precondition ewhr:At_Base_Station_Sit
+
+Individual: ewhr:Reduce_Speed_Instruction
+    Types: 
+        ewhr:PlanAction
+    Facts: 
+        nep:is_implemented_by ewhr:Set_Motor_Velocity_0.5
+
+Individual: ewhr:Set_Motor_Velocity_0.5
+    Types: 
+        ewhr:AgentAction
+    Facts: 
+        ewhr:has_precondition ewhr:Human_Proximity_Sit
+
+Individual: ewhr:Reroute_Path_Instruction
+    Types: 
+        ewhr:PlanAction
+    Facts: 
+        nep:is_implemented_by ewhr:Calculate_New_Trajectory
+
+Individual: ewhr:Calculate_New_Trajectory
+    Types: 
+        ewhr:AgentAction
+    Facts: 
+        ewhr:establishes ewhr:Clear_Path_Established_Fact,
+        ewhr:has_precondition ewhr:Restricted_Zone_Path_Sit
+
+Individual: ewhr:Configure_for_Transport
+    Types: 
+        ewhr:PlanAction
+    Facts: 
+        nep:is_implemented_by ewhr:Engage_Wheel_Brakes
+
+Individual: ewhr:Engage_Wheel_Brakes
+    Types: 
+        ewhr:AgentAction
+    Facts: 
+        ewhr:has_precondition ewhr:Box_Lift_Ready_Sit
+
+Individual: ewhr:Pickup_Target
+    Types: 
+        ewhr:PlanAction
+    Facts: 
+        nep:is_implemented_by ewhr:Close_Gripper_Motor
+
+Individual: ewhr:Close_Gripper_Motor
+    Types: 
+        ewhr:AgentAction
+    Facts: 
+        ewhr:establishes ewhr:Box_X_Is_Held_Fact,
+        ewhr:has_precondition ewhr:Box_Lift_Ready_Sit
+
+Individual: ewhr:Movement_From
+    Types: 
+        ewhr:PlanAction
+    Facts: 
+        nep:is_implemented_by ewhr:Drive_To_Line_Coordinates
+
+Individual: ewhr:Drive_To_Line_Coordinates
+    Types: 
+        ewhr:AgentAction
+    Facts: 
+        ewhr:has_precondition ewhr:Holding_Box_Sit
+
+Individual: ewhr:Drop_off
+    Types: 
+        ewhr:PlanAction
+    Facts: 
+        nep:is_implemented_by ewhr:Open_Gripper_Motor
+
+Individual: ewhr:Open_Gripper_Motor
+    Types: 
+        ewhr:AgentAction
+    Facts: 
+        ewhr:has_precondition ewhr:At_Assembly_Line_Sit
+
+Individual: ewhr:Log_Mission_Data
+    Types: 
+        ewhr:PlanAction
+    Facts: 
+        nep:is_implemented_by ewhr:Write_Mission_Text_File
+
+Individual: ewhr:Write_Mission_Text_File
+    Types: 
+        ewhr:AgentAction
+    Facts: 
+        ewhr:establishes ewhr:Mission_Logged_Fact,
+        ewhr:has_precondition ewhr:Mission_Complete_Sit
+
+# 8. Facts
+#   ===========================
+
+Individual: ewhr:Authorized_Fact
+    Types: ewhr:Fact
+
+Individual: ewhr:Box_X_Is_Held_Fact
+    Types: ewhr:Fact
+
+Individual: ewhr:Clear_Path_Established_Fact
+    Types: ewhr:Fact
+
+Individual: ewhr:Mission_Logged_Fact
+    Types: ewhr:Fact
+
+Individual: ewhr:Robot_At_Shelf_Fact
+    Types: ewhr:Fact
+
+Individual: ewhr:System_Healthy_Fact
+    Types: ewhr:Fact

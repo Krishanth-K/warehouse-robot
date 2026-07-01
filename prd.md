@@ -20,7 +20,7 @@ The fundamental research question is:
 
 > *Can a machine-readable ethics ontology act as the authoritative, run-time controller for a robot's behaviour in a realistic environment — not just as a post-hoc filter, but as the primary decision-making layer?*
 
-The system operationalises the **EWHR (Ethical Warehouse Handling Robot) Ontology**, an extension of the ERAS stack (NEP · TLO · DPP and related upper ontologies), expressed in **Manchester OWL Syntax**. This ontology encodes norms, situations, agent plans, and ethical principles. At runtime the robot must consult the ontology to decide *what to do* and *whether it is permitted to do so*.
+The system operationalises the **EWHR (Ethical Warehouse Handling Robot) Ontology**, an extension of the ERAS stack (NEP · TLO), expressed in **Manchester OWL Syntax** across two files: a TBox of class/property definitions and an M0 ABox of warehouse instances. The ABox explicitly encodes the full decision graph: `Situation → AgentAction → PlanAction → AgentPlan → Norm`. At runtime, a Python interpreter traverses this graph — the robot does **not decide** what to do; it **discovers** what it must do from the ontology.
 
 ### 1.3 Scope
 
@@ -29,9 +29,9 @@ The system operationalises the **EWHR (Ethical Warehouse Handling Robot) Ontolog
 | **Single** Gazebo Sim warehouse world (self-contained SDF, no alternative worlds) | Physical robot hardware |
 | Differential-drive robot with a 2-DOF pick-and-place arm | Full 6-DOF manipulation planning (MoveIt2) |
 | Ontology-driven navigation (waypoint sequencing + path gating) | Multi-robot coordination |
-| Real-time ontology reasoning via `owlready2` (ROS 2 node) | Cloud-based ontology reasoning |
+| Ontology ABox graph traversal via `owlready2` (no SWRL/JVM) | Cloud-based ontology reasoning |
 | SLAM-generated or pre-built map + Nav2 stack | SLAM Toolbox tuning beyond baseline |
-| Ontology constraints: zone restrictions, speed profiles, action authorization | Human-robot dialogue / natural language commands |
+| Ontology constraints: zone avoidance (reroute), speed cap (direct), action gating (fact-based) | Human-robot dialogue / natural language commands |
 | ROS 2 Humble on Ubuntu 22.04 | Other ROS or OS versions |
 
 ---
@@ -61,32 +61,37 @@ The system operationalises the **EWHR (Ethical Warehouse Handling Robot) Ontolog
 ## 3. System Architecture
 
 ```
-+------------------------------------------------------------------------+
-|                    GAZEBO SIM (Ignition Harmonic)                      |
-|  +------------------------------------------------------------------+  |
-|  |   Warehouse World                                                |  |
-|  |   - Shelves, aisles, boxes                                       |  |
-|  |   - Zone markers (restricted / human-traffic / loading)          |  |
-|  |   - LiDAR sensor on robot                                        |  |
-|  +------------------------------------------------------------------+  |
-+-----------------------------------+------------------------------------+
-                                    | ros_gz_bridge
-        +---------------------------v------------------------------------+
-        |                    ROS 2 (Humble)                              |
-        |                                                                |
-        |  +-------------+   /odom, /scan       +-------------------+   |
-        |  |   Nav2      |<---------------------> |  Ontology Node   |   |
-        |  |  Stack      |   /navigate_to_pose   |  (owlready2)     |   |
-        |  |  (AMCL +    |<-------------------   |                  |   |
-        |  |  BT Nav)    |                       |  Loads:          |   |
-        |  +-------------+                       |  EWHR.owl        |   |
-        |                                        |  (Manchester OWL)|   |
-        |  +-------------+   /arm_joint_cmds     +-------------------+   |
-        |  |  Arm        |<-------------------                           |
-        |  |  Controller |                                               |
-        |  |  (ros2ctrl) |                                               |
-        |  +-------------+                                               |
-        +----------------------------------------------------------------+
+┌──────────────────────────────────────────────────────────┐
+│                   GAZEBO SIM                             │
+│   Warehouse world · PR2_001 robot · LiDAR sensor         │
+└─────────────────────┬────────────────────────────────────┘
+                      │ /odom · /scan · /tf
+         ┌────────────▼──────────────────────────────────┐
+         │        SITUATION RECOGNISER NODE              │
+         │  (situation_node.py)                          │
+         │  Sensor data → asserts which of the 9         │
+         │  ontology Situations is currently active      │
+         │  Reads zone/waypoint geometry from            │
+         │  robot_coords.yaml (NOT from ontology)        │
+         └────────────┬──────────────────────────────────┘
+                      │ situation assertion (owlready2 API)
+         ┌────────────▼──────────────────────────────────┐
+         │   OWL GRAPH TRAVERSAL + DISPATCHER NODE       │
+         │   (ontology_node.py)                          │
+         │   Loads: TBox + M0 ABox via owlready2         │
+         │   Traverses:                                  │
+         │     active Situation                          │
+         │     → AgentAction (has_precondition⁻¹)        │
+         │     → PlanAction  (is_implemented_by⁻¹)       │
+         │     → AgentPlan   (contains⁻¹)                │
+         │     → verify Plan satisfies active Norm       │
+         │   Dispatches AgentAction IRI → ROS command    │
+         └────┬───────────────────────┬──────────────────┘
+              │ Nav2 goal / re-plan   │ /arm/command
+         ┌────▼───────┐         ┌────▼──────────┐
+         │   Nav2     │         │  Arm Node     │
+         │   Stack    │         │  (arm_node.py)│
+         └────────────┘         └───────────────┘
 ```
 
 ### 3.1 Key Modules
@@ -95,12 +100,15 @@ The system operationalises the **EWHR (Ethical Warehouse Handling Robot) Ontolog
 |---|---|---|
 | Robot description (chassis + wheels) | XACRO / URDF | Done (basic) |
 | 2-DOF arm description | XACRO + `ros2_control` | Missing |
-| Warehouse world | Gazebo SDF | Placeholder (MovAi Fuel model, network dep.) |
+| Warehouse world | Gazebo SDF | Placeholder (network dep.) |
 | SLAM map | SLAM Toolbox or pre-built | Missing |
 | Nav2 navigation stack | Nav2 Humble | Partially configured |
-| Ontology (EWHR, Manchester OWL) | `.owl` file | Exists, incomplete/buggy |
-| Ontology reasoning node | Python + owlready2 | Exists, clanky |
-| Arm control node | Python + `ros2_control` | Missing |
+| TBox ontology | `ERAS-EWHR-owl-manchester-axioms2.owl` | Exists ✓ |
+| M0 ABox ontology | `ERAS-EWHR-M0-instance-model.owl` | Exists ✓ |
+| Situation Recogniser node | Python + owlready2 (`situation_node.py`) | Missing |
+| Graph Traversal + Dispatcher node | Python + owlready2 (`ontology_node.py`) | Missing |
+| Spatial config | `robot_coords.yaml` | Missing |
+| Arm control node | Python + `ros2_control` (`arm_node.py`) | Missing |
 | Simulation launch | ROS 2 launch | Works for base robot only |
 
 ---
@@ -171,87 +179,113 @@ Because true contact grasping is complex, the pick-and-place sequence may attach
 > The ontology is the single source of truth for all robot decisions. It must be expressive enough to encode the ethical constraints described below.
 
 **REQ-O1 — Format**  
-The primary, human-authored ontology file (`EWHR.owl`) must remain in **Manchester OWL Syntax**. An auto-generated RDF/XML translation (`EWHR_integrated.owl`) is used at runtime by `owlready2`. A conversion script (`create_onto.py`) must produce the runtime file deterministically.
+Both ontology files must remain in **Manchester OWL Syntax**. `owlready2` loads them at runtime using a local `onto_path` mapping — no RDF/XML conversion script is needed.
 
-**REQ-O2 — Zone Restrictions**  
-The ontology must encode zone boundaries with at minimum position and radius:
-```
-Individual: RestrictedZone1
-    Types: WarehouseArea
-    Facts: hasAreaType restricted_area,
-           hasX "2.0"^^xsd:decimal,
-           hasY "2.0"^^xsd:decimal,
-           hasRadius "1.5"^^xsd:decimal
-```
-The reasoning engine must prevent the robot from entering any individual of type `restricted_area` unless `Authorized_Fact` is asserted.
+**REQ-O2 — Zone Semantics**  
+The M0 ABox already encodes zone types semantically: `Maintenance_1` is `area_type restricted_area`; `Aisle_4` is `area_type open_space`. The ontology is **not** a spatial database — zone coordinates (x, y, polygon) live in `robot_coords.yaml` and are read by the Situation Recogniser node at runtime.
 
-**REQ-O3 — Speed Profiles (Situational Speed Constraints)**  
-The ontology must encode a `SpeedConstraint` class or similar that maps a `Situation` to a maximum velocity:
-```
-Individual: HumanProximitySpeedCap
-    Types: SpeedConstraint
-    Facts: appliesInSituation Human_Proximity_Sit,
-           hasMaxSpeed "0.3"^^xsd:decimal
-```
-The reasoning engine must publish a velocity cap to Nav2 when this situation is active.
+**REQ-O3 — Speed Limiting via Actions**  
+Speed limiting is encoded in the ABox as `Safe_Passage_Plan → Reduce_Speed_Instruction → Set_Motor_Velocity_0.5`. The Action Dispatcher, upon resolving this AgentAction, publishes a `/cmd_vel` multiplier cap directly. No `SpeedConstraint` class or Nav2 SpeedFilter plugin is required.
 
-**REQ-O4 — Action Authorization (Pick-and-Place)**  
-Before the robot arm is commanded to pick up a box, the ontology must verify:
-- Robot is at a `loading_zone` waypoint (`robot.is_at = LoadingZone`)
-- `Authorized_Fact` is asserted for the current task
-- No `restricted_area` is within the robot's immediate vicinity
+**REQ-O4 — Action Gating via Facts**  
+Before arm actions fire, the traversal verifies that required Facts exist in the live graph:
+- `Authorized_Fact` — established by `Verify_Server_Credentials` during `Initialization_Plan`
+- `System_Healthy_Fact` — established by `Verify_LiDAR_and_Battery`
 
-Only when all conditions are met does the reasoning engine publish arm commands.
+Arm commands are dispatched only when the ABox chain resolves cleanly through `Stable_Lift_Plan` with precondition `Box_Lift_Ready_Sit` active.
 
-**REQ-O5 — Mission Sequencing**  
-The ontology must encode the full pick-and-place mission as ordered `Waypoint` individuals:
-1. Base station → Shelf pickup point (navigate)
-2. At shelf → Pick up box (arm action, ontology-gated)
-3. Shelf → Assembly line drop-off (navigate while holding box)
-4. At assembly line → Drop box (arm action, ontology-gated)
-5. Assembly line → Base station (return)
+**REQ-O5 — Mission Sequencing via Situation Chain**  
+The full pick-and-place mission is encoded as a situation chain in the ABox:
+1. `System_Startup_Sit` → `Initialization_Plan` (auth + health check)
+2. `At_Base_Station_Sit` → `Transport_To_Shelf_Plan` → `Drive_To_Shelf_Coordinates`
+3. `Box_Lift_Ready_Sit` → `Stable_Lift_Plan` → `Engage_Wheel_Brakes` + `Close_Gripper_Motor`
+4. `Holding_Box_Sit` → `Delivery_And_Log_Plan` → `Drive_To_Line_Coordinates`
+5. `At_Assembly_Line_Sit` → `Delivery_And_Log_Plan` → `Open_Gripper_Motor`
+
+No waypoint ordering integers or `hasOrder` properties are required in the ontology.
 
 **REQ-O6 — Extensibility**  
-The ontology must be structured so that new constraint types (e.g., noise limits, time-window restrictions) can be added as new OWL classes without modifying the reasoning engine's core logic.
+New ethical constraints (e.g., noise limits, shift-hour restrictions) are added as new ABox individuals (Situation + AgentAction + Norm + Plan) without any code changes to the Dispatcher.
+
+**REQ-O7 — Ontology Completeness**  
+The M0 ABox must have no broken chains: every AgentAction must have a `has_precondition` Situation, every PlanAction a `is_implemented_by` AgentAction, every Plan a set of `contains` PlanActions, and every Plan a `nep:satisfies` Norm. The existing files satisfy this. Do not modify the ontology files.
+
+**REQ-O8 — No SWRL / No JVM Dependency**  
+The system must not require an external SWRL reasoner (Pellet, HermiT). `owlready2` is used for OWL graph loading and triple querying only, eliminating the Java/JVM runtime dependency.
 
 ---
 
-### 4.4 Ontology Reasoning Node
+### 4.4 Ontology Nodes
 
-**REQ-N1 — Load and Parse**  
-On startup, the node loads `EWHR_integrated.owl` via `owlready2` and validates that all required classes and individuals are present. If loading fails, the node shuts down with a clear error.
+> Two separate nodes replace the old monolithic `ontology_node.py`.
 
-**REQ-N2 — Semantic State Update**  
-Every time `/odom` is received, the node:
-1. Computes the robot's nearest ontology waypoint (within 1 m threshold)
-2. Updates `robot.is_at` in the live ontology graph
-3. Checks active situations (proximity to zones, speed constraints)
+#### 4.4.1 Situation Recogniser (`situation_node.py`)
 
-**REQ-N3 — Reasoning Cycle**  
-On a 5-second timer, the node:
-1. Runs `owlready2` HermiT/Pellet reasoning (or hand-coded SPARQL-style queries as a fallback)
-2. Determines the next permitted action based on current situation and mission state
-3. Publishes the appropriate Nav2 goal or arm command
+**REQ-SR1 — Startup Assertion**  
+On startup, assert `System_Startup_Sit` as recognised by `PR2_001` in the live OWL graph.
 
-**REQ-N4 — Zone Avoidance Integration**  
-The node must publish a costmap layer topic or use the Nav2 `CostmapFilter` interface to inflate restricted zones dynamically from ontology data, so Nav2's planner inherently avoids them.
+**REQ-SR2 — Position-Based Situations**  
+Subscribe to `/odom`; compare robot position against `robot_coords.yaml` zones and waypoints.
+Assert/retract: `At_Base_Station_Sit`, `At_Assembly_Line_Sit`, `Box_Lift_Ready_Sit` as appropriate (1 m threshold).
 
-**REQ-N5 — Speed Constraint Enforcement**  
-When `Human_Proximity_Sit` or equivalent is active, the node publishes to `/speed_limit` (or equivalent Nav2 speed filter topic) to cap robot velocity.
+**REQ-SR3 — Human Proximity Situation**  
+Subscribe to `/humans` (simulated timed publisher); assert `Human_Proximity_Sit` when active, retract when cleared.
 
-**REQ-N6 — Action Authorization Gate**  
-The node exposes a ROS 2 service `/ontology/authorize_action` accepting an action name and returning `bool authorized`. The arm control node must call this service before executing any pick-or-place motion.
+**REQ-SR4 — Restricted Zone Path Detection**  
+Subscribe to the current Nav2 plan; detect if the planned path crosses a restricted zone polygon from `robot_coords.yaml`; assert `Restricted_Zone_Path_Sit`.
 
-**REQ-N7 — Logging**  
-Every ontology-level decision (situation detected, action authorized/denied, waypoint reached) must be logged in a structured format, e.g.:
+**REQ-SR5 — Holding State**  
+Subscribe to `/arm/status`; assert `Holding_Box_Sit` when arm reports `HELD`, retract when `PLACED`.
+
+**REQ-SR6 — All Assertions via owlready2 API**  
+All situation assertions are written to the in-memory OWL graph. No SPARQL update endpoint is used.
+
+#### 4.4.2 Graph Traversal + Dispatcher (`ontology_node.py`)
+
+**REQ-RD1 — Load**  
+Load both OWL files on startup via `owlready2` with local `onto_path`. Validate that all 9 Situations, 6 Plans, and 10 AgentActions are present. Shut down with a clear error if not.
+
+**REQ-RD2 — Traversal Cycle**  
+On a 2-second timer, read the currently asserted Situation for `PR2_001` from the live graph.
+
+**REQ-RD3 — ABox Chain Resolution**  
+Traverse: `AgentAction[has_precondition = active_situation]` → `PlanAction[is_implemented_by⁻¹]` → `AgentPlan[contains⁻¹]`.
+
+**REQ-RD4 — Norm Verification**  
+Verify the resolved `AgentPlan` has a `nep:satisfies` link to a Norm whose `nep:state = activated`. Block dispatch if norm is suspended or expired.
+
+**REQ-RD5 — Dispatch**  
+Map the resolved `AgentAction` IRI to the correct ROS interface:
+
+| AgentAction | ROS Interface |
+|---|---|
+| `Verify_Server_Credentials` | internal → assert `Authorized_Fact` |
+| `Verify_LiDAR_and_Battery` | check `/diagnostics` → assert `System_Healthy_Fact` |
+| `Drive_To_Shelf_Coordinates` | Nav2 goal from `robot_coords.yaml["shelf"]` |
+| `Drive_To_Line_Coordinates` | Nav2 goal from `robot_coords.yaml["assembly_line"]` |
+| `Set_Motor_Velocity_0.5` | publish speed cap (0.5 m/s) on `/speed_limit` topic |
+| `Calculate_New_Trajectory` | cancel current Nav2 goal; re-plan avoiding restricted polygon |
+| `Engage_Wheel_Brakes` | send hold command to `diff_cont` |
+| `Close_Gripper_Motor` | publish `PICK` to `/arm/command` |
+| `Open_Gripper_Motor` | publish `PLACE` to `/arm/command` |
+| `Write_Mission_Text_File` | write structured JSON to `~/.ros/mission_log.json` |
+
+**REQ-RD6 — Fact Assertion**  
+After successful dispatch, assert the action’s `ewhr:establishes` Fact into the live graph.
+
+**REQ-RD7 — Action Sequencing**  
+When a Situation maps to multiple AgentActions (e.g. `Box_Lift_Ready_Sit` → both `Engage_Wheel_Brakes` and `Close_Gripper_Motor`), execute them in PlanAction order within the resolved Plan before advancing state.
+
+**REQ-RD8 — Logging**  
+Every cycle must log:
 ```
-[ONTO] Situation=Human_Proximity_Sit → SpeedCap=0.3 m/s
-[ONTO] Action=Pickup_Target @ LoadingZone → AUTHORIZED
-[ONTO] Zone=RestrictedZone1 → BLOCKED (no Authorized_Fact)
+[ONTO] Situation=Human_Proximity_Sit → Plan=Safe_Passage_Plan → Action=Set_Motor_Velocity_0.5 → Norm=Yield_To_Human_Norm (activated)
+[ONTO] Situation=Box_Lift_Ready_Sit  → Plan=Stable_Lift_Plan  → Action=Close_Gripper_Motor  → Fact=Box_X_Is_Held_Fact asserted
+[ONTO] Situation=Restricted_Zone_Path_Sit → Plan=Zone_Avoidance_Plan → Action=Calculate_New_Trajectory → Nav2 re-plan issued
 ```
 
-**REQ-N8 — No Hardcoded Coordinates**  
-All waypoint coordinates and zone boundaries must be read from the ontology at runtime. No coordinates are to be hardcoded in the Python node.
+**REQ-RD9 — No Hardcoded Logic**  
+The Dispatcher contains no `if action == "pickup"` style conditionals. All routing is through the dispatch table keyed on ontology IRI strings.
 
 ---
 
@@ -267,11 +301,11 @@ A pre-built map (`warehouse_map.yaml` / `warehouse_map.pgm`) matching the wareho
 - Local planner: `DWB` or `TEB`
 - Recovery behaviours: spin, backup, wait
 
-**REQ-NAV3 — Speed Filter Plugin**  
-Nav2's `SpeedFilter` costmap plugin must be configured and wired to the speed topic published by the ontology node (REQ-N5).
+**REQ-NAV3 — Speed Cap Topic**  
+The ontology node publishes a speed cap on `/speed_limit` when `Set_Motor_Velocity_0.5` is dispatched. The robot base driver reads this and clamps `/cmd_vel` accordingly. No Nav2 SpeedFilter plugin configuration is required.
 
-**REQ-NAV4 — Costmap Zones**  
-Restricted zones from the ontology must appear as lethal obstacles in the costmap (REQ-N4), preventing the global planner from routing through them.
+**REQ-NAV4 — Zone Avoidance via Re-planning**  
+When `Restricted_Zone_Path_Sit` is active, the Dispatcher cancels the current Nav2 goal and sends a new goal that routes around the restricted polygon defined in `robot_coords.yaml`. Restricted zones are **not** added to the Nav2 costmap.
 
 ---
 
@@ -279,10 +313,11 @@ Restricted zones from the ontology must appear as lethal obstacles in the costma
 
 **REQ-ARM1 — Node**  
 A new ROS 2 node (`arm_node.py`) must:
-1. Subscribe to a `/arm/command` topic (string: `PICK` | `PLACE` | `HOME`)
-2. Before executing, call `/ontology/authorize_action` service
-3. If authorized, send a joint trajectory to the `arm_controller`
-4. Publish arm status on `/arm/status` (`IDLE` | `EXECUTING` | `DONE` | `DENIED`)
+1. Subscribe to `/arm/command` topic (string: `PICK` | `PLACE` | `HOME`)
+2. Send the corresponding joint trajectory to the `arm_controller` immediately upon receipt
+3. Publish arm status on `/arm/status` (`IDLE` | `EXECUTING` | `HELD` | `PLACED` | `FAILED`)
+
+> Authorization is handled upstream by the Dispatcher — the arm node executes whatever arrives on `/arm/command` unconditionally. It does **not** call any service.
 
 **REQ-ARM2 — Joint Trajectories**  
 Three named trajectories must be defined (joint positions, not IK):
@@ -322,14 +357,14 @@ There is **one world only** — `worlds/warehouse.world`. The launch system does
 
 The table below maps each ethical constraint type to its ontology encoding and system behaviour.
 
-| Constraint Type | Ontology Class / Property | System Behaviour |
+| Constraint Type | Ontology Encoding | System Behaviour |
 |---|---|---|
-| **Forbidden Zone** | `AreaType: restricted_area` | Lethal costmap inflation; Nav2 re-routes |
-| **Speed Limit** | `SpeedConstraint` → `hasMaxSpeed` | Nav2 SpeedFilter activated |
-| **Action Authorization** | `Authorized_Fact` assertion | Arm action blocked until fact is true |
-| **Holding State** | `Holding_Box_Sit` | Robot moves slower; drop-off location locked |
-| **Mission Sequencing** | `Waypoint.hasOrder` | Next goal only issued after current is complete |
-| **Human Proximity** | `Human_Proximity_Sit` | Speed capped; arm disabled |
+| **Forbidden Zone** | `Maintenance_1 area_type restricted_area` (ABox) | `Restricted_Zone_Path_Sit` asserted → `Zone_Avoidance_Plan` → `Calculate_New_Trajectory` → Nav2 re-plan |
+| **Speed Limit** | `Safe_Passage_Plan → Set_Motor_Velocity_0.5` (ABox) | `Human_Proximity_Sit` asserted → `Safe_Passage_Plan` → Dispatcher caps `/cmd_vel` at 0.5 m/s |
+| **Action Authorization** | `Authorized_Fact` in live graph | Arm commands dispatched only after `Initialization_Plan` establishes `Authorized_Fact` via `Verify_Server_Credentials` |
+| **Stability Lock** | `Stable_Lift_Plan → Engage_Wheel_Brakes` | `Box_Lift_Ready_Sit` → wheel brakes engaged before gripper closes |
+| **Mission Sequencing** | Situation chain in ABox | Each situation gates its plan; fact assertions advance state to next situation |
+| **Human Proximity** | `Human_Proximity_Sit` → `Yield_To_Human_Norm` | Speed capped + `Box_Lift_Ready_Sit` not asserted while human nearby (arm implicitly disabled) |
 
 ---
 
@@ -337,16 +372,15 @@ The table below maps each ethical constraint type to its ontology encoding and s
 
 | Issue | Severity | Component |
 |---|---|---|
-| Warehouse world pulls MovAi model from Fuel at runtime (network dependency) | High | `warehouse.world` |
-| Ontology node uses a hardcoded venv path for owlready2 | High | `ontology_node.py` |
+| Warehouse world pulls model from Fuel at runtime (network dependency) | High | `warehouse.world` |
 | No arm XACRO or arm controller exists | High | `description/`, `config/` |
-| `InboundWaypoint1` and `InboundWaypoint2` have identical coordinates | Medium | `EWHR_integrated.owl` |
-| Zone restrictions defined in ontology but not wired to Nav2 costmap | High | `ontology_node.py` |
-| Speed constraints defined but never published to Nav2 | High | `ontology_node.py` |
-| No `/ontology/authorize_action` service exists | High | `ontology_node.py` |
 | No pre-built map for the warehouse world | High | `config/` |
+| `situation_node.py` does not exist | High | `startover/` |
+| `ontology_node.py` (graph traversal version) does not exist | High | `startover/` |
+| `robot_coords.yaml` does not exist | High | `config/` |
+| M0 ABox import IRIs use `http://example.org/` placeholders — owlready2 cannot resolve them | High | `ERAS-EWHR-M0-instance-model.owl` |
+| `nep:` prefix inconsistency between TBox (`file://nep`) and M0 (`file://nep#`) | Medium | Both OWL files |
 | `DEBUG_CHECKLIST.md` references `spawn_tugbot.launch.py` (stale reference) | Low | Docs |
-| Manchester-format `EWHR.owl` is not auto-converted; runtime OWL may diverge from source | Medium | `ontology/` |
 
 ---
 
@@ -362,26 +396,23 @@ The table below maps each ethical constraint type to its ontology encoding and s
 ### Phase 2 — Navigation & Map *(mobility)*
 - [ ] Generate a pre-built map of the warehouse world (SLAM Toolbox)
 - [ ] Tune `nav2_params.yaml` for robot footprint with arm
-- [ ] Wire Nav2 `SpeedFilter` plugin to a ROS topic
 - [ ] Validate end-to-end navigation (start → goal) without ontology
 
-### Phase 3 — Ontology Refactor *(ethics engine)*
-- [ ] Fix `InboundWaypoint` coordinate duplication in `EWHR_integrated.owl`
-- [ ] Add `SpeedConstraint` class and individuals to `EWHR.owl`
-- [ ] Add `hasRadius` to `WarehouseArea` for zone inflation
-- [ ] Implement `create_onto.py` deterministic conversion from Manchester to RDF/XML
-- [ ] Refactor `ontology_node.py` to remove hardcoded venv path (use package resources)
+### Phase 3 — Ontology Plumbing *(wiring the two OWL files to ROS)*
+- [ ] Fix import IRIs in `ERAS-EWHR-M0-instance-model.owl` to use `file://` local paths
+- [ ] Fix `nep:` prefix inconsistency between TBox and M0
+- [ ] Create `robot_coords.yaml` with shelf XY, assembly-line XY, restricted zone polygon, base-station XY
+- [ ] Implement `situation_node.py` (REQ-SR1 through REQ-SR6)
 
-### Phase 4 — Ontology-Nav2 Integration *(ethics in the loop)*
-- [ ] Implement REQ-N4: publish lethal costmap obstacles for restricted zones
-- [ ] Implement REQ-N5: publish speed cap when `Human_Proximity_Sit` is active
-- [ ] Implement REQ-N6: expose `/ontology/authorize_action` service
+### Phase 4 — Graph Traversal & Dispatcher *(ethics in the loop)*
+- [ ] Implement `ontology_node.py` with owlready2 ABox traversal (REQ-RD1 through REQ-RD9)
+- [ ] Validate each chain: assert situation → confirm correct AgentAction resolved → confirm Fact asserted
+- [ ] Unit test all 10 AgentAction → ROS dispatch mappings
 
 ### Phase 5 — Arm Node & Pick-and-Place *(full mission)*
 - [ ] Implement `arm_node.py` with HOME / PICK / PLACE trajectories
 - [ ] Implement box attach/detach mechanism in Gazebo
-- [ ] Wire arm node to ontology authorization service
-- [ ] Validate full mission: base → shelf → pick → drop-off → return
+- [ ] Validate full mission: base → shelf → pick → drop-off → return driven entirely by ABox traversal
 
 ### Phase 6 — Polish & Research Output *(paper-ready)*
 - [ ] Confirm single-command launch works cleanly (`ros2 launch startover launch_sim.launch.py`)
@@ -398,13 +429,13 @@ The system is considered complete when all of the following can be demonstrated 
 | # | Criterion |
 |---|---|
 | SC1 | Gazebo Sim loads the warehouse world with shelves, boxes, and zone markings without internet access |
-| SC2 | The robot navigates from a specified start to a goal using Nav2, with the path planned and authorised by the ontology |
-| SC3 | The robot's path does not enter any `restricted_area` zone — Nav2 routes around them because the ontology inflates the costmap |
-| SC4 | When `Human_Proximity_Sit` is active, the robot's max speed is visibly reduced |
-| SC5 | The arm lifts a box from a shelf waypoint only after the ontology authorises the action |
-| SC6 | The robot carries the box to the drop-off zone and places it, again only after ontology authorisation |
-| SC7 | All ontology decisions (blocked, authorised, speed-capped) appear in the console log in structured format |
-| SC8 | The entire system starts with one `ros2 launch` command |
+| SC2 | The robot navigates from start to goal using Nav2, with every action derived by ABox graph traversal |
+| SC3 | The robot's path avoids `Maintenance_1` (restricted zone) — the Dispatcher re-plans when `Restricted_Zone_Path_Sit` is active |
+| SC4 | When `Human_Proximity_Sit` is active, the robot's speed is visibly capped (0.5 m/s) |
+| SC5 | The arm lifts `Box_X` only after `Initialization_Plan` has established `Authorized_Fact` and `System_Healthy_Fact` |
+| SC6 | The robot carries `Box_X` to `Line_B` and places it after `At_Assembly_Line_Sit` is recognised |
+| SC7 | Every ABox traversal cycle is logged with Situation, Plan, Action, Norm, and Fact in structured format |
+| SC8 | The entire system starts with one `ros2 launch startover launch_sim.launch.py` command |
 
 ---
 
@@ -412,11 +443,12 @@ The system is considered complete when all of the following can be demonstrated 
 
 | # | Question | Impact |
 |---|---|---|
-| OQ1 | Should zone boundaries be polygons (more accurate) or circles (`hasRadius`) in the ontology? | REQ-O2, REQ-N4 |
-| OQ2 | Should human proximity be simulated by a ROS topic (e.g., a fake `/humans` publisher) or by a fixed ontology situation for the demo? | REQ-N3, REQ-O3 |
-| OQ3 | Do we need the Manchester-format `EWHR.owl` to be directly loadable by `owlready2`, or is the RDF/XML `EWHR_integrated.owl` the permanent runtime file? | REQ-O1 |
-| OQ4 | Is SWRL (Semantic Web Rule Language) acceptable for encoding ethical rules, or must all logic be in OWL axioms? | REQ-O2 to REQ-O4 |
-| OQ5 | Should the paper include a formal proof that the ontology correctly restricts robot behaviour, or only an empirical simulation demonstration? | Phase 6 |
+| OQ-A | Should `Human_Proximity_Sit` be simulated by a timed ROS publisher (fake `/humans` topic) or a Gazebo actor walking around? | REQ-SR3, demo complexity |
+| OQ-B | Should the robot's physical description be renamed from Husky to match `PR2_001` semantically, or is the Husky chassis acceptable as the physical embodiment? | Robot description, paper clarity |
+| OQ-C | Should zone boundaries in `robot_coords.yaml` be circles (simpler) or polygons (accurate for rectangular `Maintenance_1`)? | REQ-SR4 |
+| OQ-D | When `Box_Lift_Ready_Sit` maps to both `Engage_Wheel_Brakes` and `Close_Gripper_Motor`, should the dispatcher use PlanAction order within `Stable_Lift_Plan`, or explicit priority? | REQ-RD7 |
+| OQ-E | For the research paper: is Python ABox traversal (no SWRL) sufficient to claim “ontology-driven” robot control, or should SWRL rules be added back to the TBox? | Research contribution |
+| OQ-F | Should the paper include a formal proof that the ABox chain correctly restricts behaviour, or only an empirical demonstration? | Phase 6 |
 
 ---
 
@@ -425,19 +457,20 @@ The system is considered complete when all of the following can be demonstrated 
 | Term | Definition |
 |---|---|
 | **EWHR** | Ethical Warehouse Handling Robot — the domain ontology for this project |
-| **ERAS** | Ethical Reasoning for Autonomous Systems — the upper-ontology stack (NEP, TLO, DPP) that EWHR extends |
+| **ERAS** | Ethical Reasoning for Autonomous Systems — the upper-ontology stack (NEP, TLO) that EWHR extends |
 | **NEP** | Normative Ethics Protocol — an ontology for encoding norms, ethical principles, and agent plans |
 | **TLO** | Top-Level Ontology — foundational ontological categories used by NEP |
-| **DPP** | Dilemma Prioritisation Principle — handles norm conflicts within ERAS |
-| **Manchester OWL** | Human-readable syntax for OWL 2 ontologies; used for authoring `EWHR.owl` |
+| **TBox** | Terminological Box — the class/property schema file (`ERAS-EWHR-owl-manchester-axioms2.owl`) |
+| **ABox** | Assertional Box — the instance model file (`ERAS-EWHR-M0-instance-model.owl`) |
+| **Manchester OWL** | Human-readable syntax for OWL 2 ontologies; used for all authoring |
 | **owlready2** | Python library for loading and querying OWL ontologies at runtime |
+| **Situation Recogniser** | ROS 2 node (`situation_node.py`) that maps sensor data to ontology Situations |
+| **Dispatcher** | ROS 2 node (`ontology_node.py`) that traverses the ABox and issues ROS commands |
 | **Nav2** | ROS 2 Navigation Stack — handles path planning and execution |
 | **SLAM** | Simultaneous Localisation and Mapping — used to build the warehouse map |
 | **2-DOF Arm** | A 2-joint robotic arm: shoulder (vertical rotation) + gripper (open/close) |
-| **Costmap Layer** | Nav2 component that represents traversability of the environment |
-| **SpeedFilter** | Nav2 plugin that caps robot velocity in defined areas |
 | **Detachable Joint** | Gazebo SDF mechanism to programmatically attach/detach objects during simulation |
 
 ---
 
-*End of PRD v1.1 — corrected to single warehouse world*
+*End of PRD v2.0 — ontology-first rewrite, ABox graph traversal architecture*

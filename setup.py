@@ -17,6 +17,8 @@ setup(
         (os.path.join('share', package_name, 'description'), glob('description/*.urdf')),
         (os.path.join('share', package_name, 'config'), glob('config/*.yaml') + glob('config/*.rviz')),
         (os.path.join('share', package_name, 'worlds'), glob('worlds/*.sdf') + glob('worlds/*.world')),
+        (os.path.join('share', package_name, 'worlds', 'warehouse'), glob('worlds/warehouse/model.*')),
+        (os.path.join('share', package_name, 'worlds', 'warehouse', 'meshes'), glob('worlds/warehouse/meshes/*')),
         (os.path.join('share', package_name, 'ontology'), glob('ontology/*.owl')),
     ],
     install_requires=['setuptools'],

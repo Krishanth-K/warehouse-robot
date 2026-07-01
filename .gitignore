@@ -1,3 +1,6 @@
 log/
 aws*/
 build/
+worlds/upload*
+aws-robomaker-smal*/
+*.bak

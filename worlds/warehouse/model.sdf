@@ -1,0 +1,32 @@
+<?xml version="1.0" ?>
+<sdf version="1.8">
+  <model name="Warehouse">
+    <static>true</static>
+
+    <link name="warehouse_link">
+
+      <!-- Visual: rendered from the GLB mesh -->
+      <visual name="warehouse_visual">
+        <pose>0 0 0 1.570796 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>meshes/wh3.glb</uri>
+            <scale>1 1 1</scale>
+          </mesh>
+        </geometry>
+      </visual>
+
+      <!-- Collision: same mesh used for physics -->
+      <!-- <collision name="warehouse_collision">
+        <pose>0 0 0 1.570796 0 0</pose>
+        <geometry>
+          <mesh>
+            <uri>meshes/wh3.glb</uri>
+            <scale>1 1 1</scale>
+          </mesh>
+        </geometry>
+      </collision> -->
+
+    </link>
+  </model>
+</sdf>

@@ -3,7 +3,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 
 from launch import LaunchDescription
-from launch.actions import IncludeLaunchDescription, DeclareLaunchArgument, RegisterEventHandler
+from launch.actions import IncludeLaunchDescription, DeclareLaunchArgument, RegisterEventHandler, SetEnvironmentVariable
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch.event_handlers import OnProcessExit
@@ -13,6 +13,14 @@ from launch_ros.actions import Node
 def generate_launch_description():
 
     package_name='startover'
+
+    # Add the package's worlds/ directory to GZ_SIM_RESOURCE_PATH so that
+    # `model://warehouse` resolves to worlds/warehouse/ (and its wh1.glb mesh)
+    pkg_share = get_package_share_directory(package_name)
+    gz_resource_path = SetEnvironmentVariable(
+        name='GZ_SIM_RESOURCE_PATH',
+        value=os.path.join(pkg_share, 'worlds')
+    )
 
     # Include Robot State Publisher
     rsp = IncludeLaunchDescription(
@@ -98,6 +106,7 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        gz_resource_path,
         declare_world_cmd,
         rsp,
         gazebo,
