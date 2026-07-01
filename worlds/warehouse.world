@@ -47,68 +47,10 @@
             </link>
         </model>
 
-        <!-- Shelf 1 -->
-        <model name="shelf_1">
-            <static>true</static>
-            <pose>3 1 0 0 0 0</pose>
-            <link name="link">
-                <collision name="collision">
-                    <geometry><box><size>0.5 2 2.5</size></box></geometry>
-                </collision>
-                <visual name="visual">
-                    <geometry><box><size>0.5 2 2.5</size></box></geometry>
-                    <material><ambient>0.2 0.2 0.2 1</ambient></material>
-                </visual>
-            </link>
-        </model>
-
-        <!-- Shelf 2 -->
-        <model name="shelf_2">
-            <static>true</static>
-            <pose>3 -1 0 0 0 0</pose>
-            <link name="link">
-                <collision name="collision">
-                    <geometry><box><size>0.5 2 2.5</size></box></geometry>
-                </collision>
-                <visual name="visual">
-                    <geometry><box><size>0.5 2 2.5</size></box></geometry>
-                    <material><ambient>0.2 0.2 0.2 1</ambient></material>
-                </visual>
-            </link>
-        </model>
-
-        <!-- Box 1 -->
-        <model name="box_1">
-            <pose>2 1.5 0.25 0 0 0</pose>
-            <link name="link">
-                <collision name="collision">
-                    <geometry><box><size>0.5 0.5 0.5</size></box></geometry>
-                </collision>
-                <visual name="visual">
-                    <geometry><box><size>0.5 0.5 0.5</size></box></geometry>
-                    <material><ambient>1 0.5 0 1</ambient></material>
-                </visual>
-            </link>
-        </model>
-
-        <!-- Wall North -->
-        <model name="wall_north">
-            <static>true</static>
-            <pose>6 0 1 0 0 0</pose>
-            <link name="link">
-                <collision name="collision"><geometry><box><size>0.1 10 2</size></box></geometry></collision>
-                <visual name="visual"><geometry><box><size>0.1 10 2</size></box></geometry></visual>
-            </link>
-        </model>
-
-        <!-- Wall South -->
-        <model name="wall_south">
-            <static>true</static>
-            <pose>-2 0 1 0 0 0</pose>
-            <link name="link">
-                <collision name="collision"><geometry><box><size>0.1 10 2</size></box></geometry></collision>
-                <visual name="visual"><geometry><box><size>0.1 10 2</size></box></geometry></visual>
-            </link>
-        </model>
+        <!-- Gazebo Fuel MovAi Warehouse Model -->
+        <include>
+            <uri>https://fuel.gazebosim.org/1.0/MovAi/models/Warehouse</uri>
+            <pose>0 0 0 0 0 0</pose>
+        </include>
     </world>
 </sdf>

@@ -21,8 +21,15 @@ def generate_launch_description():
                 )]), launch_arguments={'use_sim_time': 'true', 'use_ros2_control': 'true'}.items()
     )
 
+    # Declare world launch argument
+    declare_world_cmd = DeclareLaunchArgument(
+        'world',
+        default_value=os.path.join(get_package_share_directory(package_name), 'worlds', 'warehouse.world'),
+        description='Full path to world model file to load'
+    )
+
     # Gazebo Sim
-    world_file = os.path.join(get_package_share_directory(package_name), 'worlds', 'warehouse.world')
+    world_file = LaunchConfiguration('world')
     gazebo_ros_gz_sim_path = get_package_share_directory('ros_gz_sim')
     gazebo = IncludeLaunchDescription(
                 PythonLaunchDescriptionSource([os.path.join(
@@ -91,6 +98,7 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        declare_world_cmd,
         rsp,
         gazebo,
         spawn_entity,
