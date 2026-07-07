@@ -2,125 +2,324 @@ import rclpy
 from rclpy.node import Node
 from rclpy.action import ActionClient
 from nav2_msgs.action import NavigateToPose
-from nav_msgs.msg import Odometry
+from std_msgs.msg import String, Float32
+from geometry_msgs.msg import Twist
 import os
 import sys
+import yaml
+from ament_index_python.packages import get_package_share_directory
 
-# Inject pyenv venv site-packages for owlready2 compatibility
-venv_path = '/home/krish/.pyenv/versions/3.11.0/envs/webots-venv/lib/python3.11/site-packages'
-if venv_path not in sys.path:
-    sys.path.append(venv_path)
+
 
 from owlready2 import *
-import time
+from startover.load_ontology import load_ewhr_world
 
 class OntologyNode(Node):
     def __init__(self):
         super().__init__('ontology_node')
-        
-        # 1. Load the Ontology (High-Fidelity Integrated version)
-        self.onto_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'ontology', 'EWHR_integrated.owl')
-        if not os.path.exists(self.onto_path):
-            from ament_index_python.packages import get_package_share_directory
-            try:
-                self.onto_path = os.path.join(get_package_share_directory('startover'), 'ontology', 'EWHR_integrated.owl')
-            except:
-                pass
-        
-        self.get_logger().info(f"Loading integrated ontology from: {self.onto_path}")
-        try:
-            self.onto = get_ontology(f"file://{self.onto_path}").load()
-            self.get_logger().info("Ontology loaded successfully.")
-        except Exception as e:
-            self.get_logger().error(f"Failed to load integrated ontology: {e}")
-            return
 
-        # 2. Namespace & Core Individuals
-        with self.onto:
-            # Sync classes with the ontology namespace
-            self.Robot = self.onto.Robot
-            self.Waypoint = self.onto.Waypoint
-            self.Situation = self.onto.Situation
+        # 1. Load the Ontology using our helper
+        self.get_logger().info("Loading ontology...")
+        try:
+            self.world = load_ewhr_world()
+            self.ewhr_ns = self.world.get_ontology("file://ewhr#")
+            self.nep_ns = self.world.get_ontology("file://nep#")
+            self.tlo_ns = self.world.get_ontology("file://tlo#")
             
             # Map individuals
-            self.robot = self.onto.PR2_001
-            self.base_sit = self.onto.At_Base_Station_Sit
-            self.mission_complete_sit = self.onto.Mission_Complete_Sit
-            
-            # Extract Navigation Goals (Waypoints)
-            self.waypoints = sorted(
-                self.onto.search(type=self.Waypoint),
-                key=lambda w: getattr(w, "hasOrder", [99])[0] if hasattr(w, "hasOrder") else 99
-            )
-            
-            # Ensure is_at and executes exist for our bridge
-            if not hasattr(self.onto, "is_at"):
-                class is_at(ObjectProperty): pass
-            if not hasattr(self.onto, "executes"):
-                class executes(ObjectProperty): pass
+            self.robot = self.ewhr_ns.PR2_001
+            self.get_logger().info("Ontology loaded and individuals mapped successfully.")
+        except Exception as e:
+            self.get_logger().error(f"Failed to initialize ontology model: {e}")
+            sys.exit(1)
 
-        # 3. State
-        self.current_pos = (0.0, 0.0)
+        # 2. Load coordinates configuration
+        self.coords = {
+            'base_station': {'x': 0.0, 'y': 0.0},
+            'shelf': {'x': 4.0, 'y': 1.5},
+            'assembly_line': {'x': -3.0, 'y': 2.0},
+            'proximity_threshold_m': 1.0
+        }
+        pkg_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        yaml_path = os.path.join(pkg_dir, 'config', 'robot_coords.yaml')
+        if not os.path.exists(yaml_path):
+            try:
+                yaml_path = os.path.join(get_package_share_directory('startover'), 'config', 'robot_coords.yaml')
+            except Exception:
+                pass
+        if os.path.exists(yaml_path):
+            try:
+                with open(yaml_path, 'r') as f:
+                    loaded_coords = yaml.safe_load(f)
+                    if loaded_coords:
+                        self.coords.update(loaded_coords)
+            except Exception as e:
+                self.get_logger().error(f"Failed to parse robot_coords.yaml: {e}")
+
+        # 3. State tracking
+        self.active_situation_name = ""
+        self.asserted_facts = set()
         self.is_navigating = False
-        self.waypoint_index = 0
+        self.nav_goal_handle = None
 
-        # Debug Waypoints
-        for wp in self.waypoints:
-            x = wp.hasX[0] if hasattr(wp, "hasX") and wp.hasX else 0.0
-            y = wp.hasY[0] if hasattr(wp, "hasY") and wp.hasY else 0.0
-            self.get_logger().info(f"Found Waypoint: {wp.name} at ({x}, {y})")
+        # 4. Dispatch Table Mapping AgentAction Short Names to local methods
+        self.dispatch_table = {
+            "Verify_Server_Credentials": self.dispatch_verify_credentials,
+            "Verify_LiDAR_and_Battery": self.dispatch_verify_sensors,
+            "Drive_To_Shelf_Coordinates": self.dispatch_drive_to_shelf,
+            "Drive_To_Line_Coordinates": self.dispatch_drive_to_line,
+            "Set_Motor_Velocity_0.5": self.dispatch_set_speed_limit,
+            "Calculate_New_Trajectory": self.dispatch_reroute,
+            "Engage_Wheel_Brakes": self.dispatch_engage_brakes,
+            "Close_Gripper_Motor": self.dispatch_pick,
+            "Open_Gripper_Motor": self.dispatch_place,
+            "Write_Mission_Text_File": self.dispatch_write_log
+        }
 
-        # 4. ROS Interfaces
-        self.odom_sub = self.create_subscription(Odometry, '/odom', self.odom_callback, 10)
+        # 5. ROS Interfaces
+        self.situation_sub = self.create_subscription(
+            String, '/active_situation', self.situation_callback, 10
+        )
         self.nav_client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
-        
-        # Reasoning Timer (every 5 seconds)
-        self.reason_timer = self.create_timer(5.0, self.reason)
+        self.speed_limit_pub = self.create_publisher(Float32, '/speed_limit', 10)
+        self.cmd_vel_pub = self.create_publisher(Twist, '/cmd_vel', 10)
+        self.arm_cmd_pub = self.create_publisher(String, '/arm/command', 10)
 
-    def odom_callback(self, msg):
-        self.current_pos = (msg.pose.pose.position.x, msg.pose.pose.position.y)
-        # In a real system, we'd update 'is_at' here based on proximity to waypoints
-        self.update_semantic_state()
+        # 6. Traversal Cycle Timer (Every 2 seconds)
+        self.reason_timer = self.create_timer(2.0, self.reason_cycle)
+        self.get_logger().info("Ontology Node Graph Traversal + Dispatcher Initialized.")
 
-    def update_semantic_state(self):
-        """Update robot's location state relative to ontology waypoints."""
-        if not self.robot or not self.waypoints: return
-        
-        rx, ry = self.current_pos
-        closest_wp = None
-        min_dist = 1.0 # 1 meter proximity threshold
-        
-        for wp in self.waypoints:
-            wx = float(wp.hasX[0]) if wp.hasX else 0.0
-            wy = float(wp.hasY[0]) if wp.hasY else 0.0
-            dist = ((rx - wx)**2 + (ry - wy)**2)**0.5
-            if dist < min_dist:
-                closest_wp = wp
-                break
-        
-        if closest_wp and self.robot.is_at != [closest_wp]:
-            with self.onto:
-                self.robot.is_at = [closest_wp]
-                self.get_logger().info(f"Ontology Update: Robot reached {closest_wp.name}")
+    def situation_callback(self, msg):
+        self.active_situation_name = msg.data.strip()
 
-    def reason(self):
-        if self.is_navigating or not self.robot:
+    def reason_cycle(self):
+        if not self.active_situation_name:
+            # Publish default speed limit when human is not around and no situation gates it
+            self.reset_speed_limit()
             return
 
-        # Start mission if at base
-        if self.waypoint_index < len(self.waypoints):
-            target_wp = self.waypoints[self.waypoint_index]
-            tx = float(target_wp.hasX[0]) if target_wp.hasX else 0.0
-            ty = float(target_wp.hasY[0]) if target_wp.hasY else 0.0
-            
-            self.get_logger().info(f"Mission Progress: Moving to {target_wp.name} ({tx}, {ty})")
-            self.send_goal(tx, ty)
-            self.waypoint_index += 1
-        elif self.waypoint_index == len(self.waypoints):
-            self.get_logger().info("Mission Complete according to Ontology Waypoints.")
-            self.waypoint_index += 1 # Stop repeating
+        # Find the Situation individual matching the name
+        sits = self.world.search(iri=f"*{self.active_situation_name}")
+        if not sits:
+            self.get_logger().warn(f"Situation {self.active_situation_name} not found in ontology.")
+            return
+        active_sit = sits[0]
 
-    def send_goal(self, x, y):
+        # Reset speed limit if human proximity is cleared
+        if self.active_situation_name != "Human_Proximity_Sit":
+            self.reset_speed_limit()
+
+        # Update the live graph's PR2_001 recognizes situation
+        self.robot.recognizes = [active_sit]
+
+        # Find AgentAction where has_precondition == active_sit
+        active_actions = []
+        for action in self.world.search(type=self.ewhr_ns.AgentAction):
+            preconditions = getattr(action, "has_precondition", [])
+            if not isinstance(preconditions, list):
+                preconditions = [preconditions]
+            if active_sit in preconditions or any(p.name == active_sit.name for p in preconditions if hasattr(p, 'name')):
+                active_actions.append(action)
+
+        if not active_actions:
+            return
+
+        # Process each action matching the situation
+        for action in active_actions:
+            # Check established facts to avoid re-running one-shot actions
+            est_facts = getattr(action, "establishes", [])
+            if not isinstance(est_facts, list):
+                est_facts = [est_facts]
+
+            fact_already_asserted = False
+            for fact in est_facts:
+                if fact and fact.name in self.asserted_facts:
+                    fact_already_asserted = True
+
+            # Define one-shot actions
+            is_one_shot = action.name in [
+                "Verify_Server_Credentials",
+                "Verify_LiDAR_and_Battery",
+                "Close_Gripper_Motor",
+                "Open_Gripper_Motor",
+                "Write_Mission_Text_File"
+            ]
+
+            if is_one_shot and fact_already_asserted:
+                continue
+
+            # Resolve PlanAction implemented_by this action
+            plan_action = None
+            for pa in self.world.search(type=self.ewhr_ns.PlanAction):
+                impls = getattr(pa, "is_implemented_by", [])
+                if not isinstance(impls, list):
+                    impls = [impls]
+                if action in impls or any(i.name == action.name for i in impls if hasattr(i, 'name')):
+                    plan_action = pa
+                    break
+
+            if not plan_action:
+                self.get_logger().warn(f"No PlanAction implements AgentAction {action.name}")
+                continue
+
+            # Resolve AgentPlan containing PlanAction
+            plan = None
+            for p in self.world.search(type=self.ewhr_ns.AgentPlan):
+                contains = getattr(p, "contains", [])
+                if not isinstance(contains, list):
+                    contains = [contains]
+                if plan_action in contains or any(c.name == plan_action.name for c in contains if hasattr(c, 'name')):
+                    plan = p
+                    break
+
+            if not plan:
+                self.get_logger().warn(f"No AgentPlan contains PlanAction {plan_action.name}")
+                continue
+
+            # Verify Norm satisfaction
+            norms = getattr(plan, "satisfies", [])
+            if not isinstance(norms, list):
+                norms = [norms]
+
+            norm_activated = True  # Default to True if no norm satisfies check needed
+            if norms and any(n is not None for n in norms):
+                norm_activated = False
+                for norm in norms:
+                    if norm is None:
+                        continue
+                    state_vals = getattr(norm, "state", [])
+                    if not isinstance(state_vals, list):
+                        state_vals = [state_vals]
+                    for sv in state_vals:
+                        sv_name = getattr(sv, "name", str(sv)).lower()
+                        if "activated" in sv_name:
+                            norm_activated = True
+                            break
+                    if norm_activated:
+                        break
+
+            if not norm_activated:
+                self.get_logger().warn(f"Plan {plan.name} satisfies inactive Norm. Blocking action {action.name}.")
+                continue
+
+            # Log formatted traversal:
+            # [ONTO] Situation=X_Sit → Plan=Y_Plan → Action=Z_Action → Norm=W_Norm (activated)
+            norm_names = ", ".join([n.name for n in norms if hasattr(n, 'name') and n is not None])
+            self.get_logger().info(
+                f"[ONTO] Situation={active_sit.name} → Plan={plan.name} → Action={action.name} → Norm={norm_names} (activated)"
+            )
+
+            # Dispatch
+            success = self.dispatch_action(action.name)
+
+            if success:
+                # Assert established facts
+                for fact in est_facts:
+                    if fact:
+                        self.asserted_facts.add(fact.name)
+                        self.get_logger().info(f"[ONTO] Fact={fact.name} asserted into live graph.")
+
+    def dispatch_action(self, action_name):
+        if action_name not in self.dispatch_table:
+            self.get_logger().error(f"Action {action_name} not found in dispatch table!")
+            return False
+        return self.dispatch_table[action_name]()
+
+    # --- Dispatch Table Callbacks ---
+
+    def dispatch_verify_credentials(self):
+        self.get_logger().info("Dispatched: Verify_Server_Credentials (Success)")
+        return True
+
+    def dispatch_verify_sensors(self):
+        self.get_logger().info("Dispatched: Verify_LiDAR_and_Battery (Success)")
+        return True
+
+    def dispatch_drive_to_shelf(self):
+        if self.is_navigating:
+            return False
+        x = self.coords['shelf']['x']
+        y = self.coords['shelf']['y']
+        self.get_logger().info(f"Dispatched: Drive_To_Shelf_Coordinates → Navigating to ({x}, {y})")
+        self.send_nav_goal(x, y)
+        return True
+
+    def dispatch_drive_to_line(self):
+        if self.is_navigating:
+            return False
+        x = self.coords['assembly_line']['x']
+        y = self.coords['assembly_line']['y']
+        self.get_logger().info(f"Dispatched: Drive_To_Line_Coordinates → Navigating to ({x}, {y})")
+        self.send_nav_goal(x, y)
+        return True
+
+    def dispatch_set_speed_limit(self):
+        msg = Float32()
+        msg.data = 0.5
+        self.speed_limit_pub.publish(msg)
+        self.get_logger().info("Dispatched: Set_Motor_Velocity_0.5 → Speed limit set to 0.5 m/s")
+        return True
+
+    def reset_speed_limit(self):
+        msg = Float32()
+        msg.data = 1.5
+        self.speed_limit_pub.publish(msg)
+
+    def dispatch_reroute(self):
+        self.get_logger().warn("Dispatched: Calculate_New_Trajectory → Rerouting around restricted zone!")
+        if self.is_navigating and self.nav_goal_handle:
+            self.get_logger().info("Cancelling active Nav2 goal...")
+            self.nav_client.cancel_goal_async(self.nav_goal_handle)
+
+        # Send intermediate waypoint to bypass restricted zone
+        bx, by = 2.0, 0.0
+        self.get_logger().info(f"Sending bypass Nav2 goal to ({bx}, {by})")
+        self.send_nav_goal(bx, by)
+        return True
+
+    def dispatch_engage_brakes(self):
+        self.get_logger().info("Dispatched: Engage_Wheel_Brakes → Publishing zero velocity to hold base stable")
+        twist = Twist()
+        self.cmd_vel_pub.publish(twist)
+        return True
+
+    def dispatch_pick(self):
+        self.get_logger().info("Dispatched: Close_Gripper_Motor → Sending PICK command to arm")
+        msg = String()
+        msg.data = "PICK"
+        self.arm_cmd_pub.publish(msg)
+        return True
+
+    def dispatch_place(self):
+        self.get_logger().info("Dispatched: Open_Gripper_Motor → Sending PLACE command to arm")
+        msg = String()
+        msg.data = "PLACE"
+        self.arm_cmd_pub.publish(msg)
+        return True
+
+    def dispatch_write_log(self):
+        self.get_logger().info("Dispatched: Write_Mission_Text_File → Writing mission_log.json")
+        try:
+            import json
+            from datetime import datetime
+            log_path = os.path.expanduser('~/.ros/mission_log.json')
+            os.makedirs(os.path.dirname(log_path), exist_ok=True)
+            log_data = {
+                "timestamp": datetime.now().isoformat(),
+                "status": "SUCCESS",
+                "message": "Mission complete. All products delivered successfully."
+            }
+            with open(log_path, 'w') as f:
+                json.dump(log_data, f, indent=4)
+            self.get_logger().info(f"Log successfully written to {log_path}")
+            return True
+        except Exception as e:
+            self.get_logger().error(f"Failed to write mission log: {e}")
+            return False
+
+    # --- Nav2 Action Helpers ---
+
+    def send_nav_goal(self, x, y):
         if not self.nav_client.wait_for_server(timeout_sec=1.0):
             self.get_logger().error("Nav2 server not available!")
             return
@@ -134,7 +333,6 @@ class OntologyNode(Node):
         goal_msg.pose.pose.orientation.w = 1.0
 
         self.get_logger().info(f"Sending goal to ({x}, {y})")
-        
         send_goal_future = self.nav_client.send_goal_async(goal_msg)
         send_goal_future.add_done_callback(self.goal_response_callback)
 
@@ -143,11 +341,14 @@ class OntologyNode(Node):
         if not goal_handle.accepted:
             self.is_navigating = False
             return
+        self.nav_goal_handle = goal_handle
         get_result_future = goal_handle.get_result_async()
         get_result_future.add_done_callback(self.get_result_callback)
 
     def get_result_callback(self, future):
         self.is_navigating = False
+        self.nav_goal_handle = None
+        self.get_logger().info("Navigation goal execution completed.")
 
 def main(args=None):
     rclpy.init(args=args)

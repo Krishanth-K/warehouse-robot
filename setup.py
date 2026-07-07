@@ -32,7 +32,8 @@ setup(
         'console_scripts': [
             'twist_stamper = startover.twist_stamper:main',
             'send_goal = startover.send_goal:main',
-            'ontology_node = startover.ontology_node:main'
+            'ontology_node = startover.ontology_node:main',
+            'situation_node = startover.situation_node:main'
         ],
     },
 )

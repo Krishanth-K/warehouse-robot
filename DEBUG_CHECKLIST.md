@@ -5,7 +5,7 @@ Use this when lidar does not appear in Gazebo or RViz.
 ## 1) Rebuild and relaunch cleanly
 
 ```bash
-cd /home/krish/ros2_ws
+cd ~/ros2_ws
 colcon build --packages-select startover
 source install/setup.zsh
 ros2 launch startover spawn_tugbot.launch.py world:=/absolute/path/to/your_saved_world.sdf

@@ -90,7 +90,7 @@
 - [ ] **Add a `Makefile` target** — `make ontology` runs the conversion and validates the output loads cleanly
 
 ### 3.4 Fix `ontology_node.py` Portability
-- [ ] **Remove hardcoded venv path** (`/home/krish/.pyenv/...`) — use `ament_index` or standard `sys.path` resolution
+- [x] **Remove hardcoded venv path** (`/home/krish/.pyenv/...`) — use `ament_index` or standard `sys.path` resolution
 - [ ] **Validate required classes/individuals on startup** — log a clear error and shut down if any are missing
 - [ ] **Read zone radius from ontology** — use `hasRadius` property instead of any hardcoded value
 
