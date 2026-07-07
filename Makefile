@@ -1,21 +1,21 @@
-WORKSPACE_DIR = ../..
+WORKSPACE_DIR = .
 WORLD ?= warehouse.world
 
-.PHONY: all build sim rviz slam nav
+.PHONY: all build sim rviz slam nav clean-sim
 
-all: build
+all: build clean-sim
 	@echo "Launching simulation and RViz with $(WORLD)..."
 	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && \
-		ros2 launch startover launch_sim.launch.py world:=$(WORKSPACE_DIR)/install/startover/share/startover/worlds/$(WORLD) & \
-		sleep 5 && \
-		source $(WORKSPACE_DIR)/install/setup.bash && \
-		ros2 launch startover view_robot.launch.py & \
-		wait"
+		ros2 launch startover launch_sim.launch.py world:=$(WORKSPACE_DIR)/install/startover/share/startover/worlds/$(WORLD)"
 
 build:
-	cd $(WORKSPACE_DIR) && colcon build --packages-select startover --symlink-install
+	cd $(WORKSPACE_DIR) && colcon build --base-paths . turtlebot3 turtlebot3_simulations --symlink-install
 
-sim:
+clean-sim:
+	@echo "Cleaning up any stale simulation processes..."
+	killall -9 gz rviz2 parameter_bridge robot_state_publisher ruby python3 2>/dev/null || true
+
+sim: clean-sim
 	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && ros2 launch startover launch_sim.launch.py world:=$(WORKSPACE_DIR)/install/startover/share/startover/worlds/$(WORLD)"
 
 rviz:
