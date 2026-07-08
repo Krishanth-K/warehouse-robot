@@ -7,7 +7,6 @@ from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.substitutions import LaunchConfiguration
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import SetRemap
-from nav2_common.launch import RewrittenYaml
 
 def generate_launch_description():
     pkg_share = get_package_share_directory('startover')
@@ -29,28 +28,34 @@ def generate_launch_description():
     declare_map_yaml_cmd = DeclareLaunchArgument(
         'map',
         default_value=os.path.join(pkg_share, 'maps', 'warehouse_map.yaml'),
-        description='Full path to map yaml file to load')
+        description='Full path to warehouse_map.yaml')
 
     declare_params_file_cmd = DeclareLaunchArgument(
         'params_file',
         default_value=os.path.join(pkg_share, 'config', 'nav2_params.yaml'),
         description='Full path to the nav2 params yaml file')
 
-    # Rewrite nav2_params.yaml at launch time, injecting the warehouse map path
-    # into map_server's yaml_filename parameter.
-    configured_params = RewrittenYaml(
-        source_file=params_file,
-        root_key='',
-        param_rewrites={'yaml_filename': map_yaml_file},
-        convert_types=True)
+    # localization_launch.py starts: map_server + amcl
+    # It accepts 'map' directly and passes it as yaml_filename to map_server.
+    localization_cmd = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            os.path.join(nav2_bringup_dir, 'launch', 'localization_launch.py')),
+        launch_arguments={
+            'use_sim_time': use_sim_time,
+            'map': map_yaml_file,
+            'params_file': params_file,
+            'autostart': 'true',
+        }.items())
 
+    # navigation_launch.py starts: controller, planner, bt_navigator, etc.
+    # (does NOT start map_server or amcl — that's localization_launch.py's job)
     navigation_cmd = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(nav2_bringup_dir, 'launch', 'navigation_launch.py')),
         launch_arguments={
             'use_sim_time': use_sim_time,
-            'params_file': configured_params,
-            'autostart': 'true'
+            'params_file': params_file,
+            'autostart': 'true',
         }.items())
 
     ld = LaunchDescription()
@@ -62,6 +67,7 @@ def generate_launch_description():
     # Remap cmd_vel to cmd_vel_nav so velocity goes through cmd_vel_filter_node
     ld.add_action(SetRemap(src='/cmd_vel', dst='/cmd_vel_nav'))
 
+    ld.add_action(localization_cmd)
     ld.add_action(navigation_cmd)
 
     return ld
