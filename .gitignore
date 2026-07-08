@@ -10,3 +10,7 @@ aws-robomaker-smal*/
 ontology/*.owlxml
 ontology/EWHR_integrated.owl
 ontology/robot.jar
+
+install/
+ontology/EWHR_integrated_new.owl
+ontology/test_output*.owl

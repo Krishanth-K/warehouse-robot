@@ -1,1 +1,0 @@
-/home/krish/ros2_ws/src/startover/build/startover/launch/rsp.launch.py
