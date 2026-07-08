@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<catalog prefer="public" xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">
+    <uri id="Imports Wizard Entry" name="http://example.org/robotics/eras-ewhr-owl-manchester-axioms2" uri="ERAS-EWHR-owl-manchester-axioms2.owl"/>
+    <uri id="Imports Wizard Entry" name="http://example.org/robotics/eras-nep" uri="ERAS-NEP-owl-manchester-axioms.owl"/>
+    <uri id="Imports Wizard Entry" name="http://example.org/robotics/eras-tlo" uri="ERAS-TLO-owl-manchester-axioms.owl"/>
+</catalog>
