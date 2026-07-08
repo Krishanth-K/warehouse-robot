@@ -14,3 +14,4 @@ ontology/robot.jar
 install/
 ontology/EWHR_integrated_new.owl
 ontology/test_output*.owl
+sim_output.log
