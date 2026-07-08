@@ -6,6 +6,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.substitutions import LaunchConfiguration
 from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch_ros.actions import SetRemap
 
 def generate_launch_description():
     use_sim_time = LaunchConfiguration('use_sim_time', default='true')
@@ -37,6 +38,9 @@ def generate_launch_description():
     # Declare the launch options
     ld.add_action(declare_use_sim_time_cmd)
     ld.add_action(declare_params_file_cmd)
+
+    # Remap cmd_vel to cmd_vel_nav for Nav2 so it goes through cmd_vel_filter_node
+    ld.add_action(SetRemap(src='/cmd_vel', dst='/cmd_vel_nav'))
 
     # Add the actions to launch all of the navigation nodes
     ld.add_action(navigation_cmd)
