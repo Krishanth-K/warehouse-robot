@@ -5,6 +5,7 @@
   <version>0.0.0</version>
   <description>Warehouse Robot controlled by Ontology</description>
   <maintainer email="krishanth.k2006@gmail.com">krish</maintainer>
+  <author email="manashayoges06@gmail.com">Manasha</author>
   <license>TODO: License declaration</license>
 
   <exec_depend>launch</exec_depend>
