@@ -9,9 +9,9 @@ Prefix: tlo:  <file://tlo#>
 Prefix: nep:  <file://nep>
 Prefix: ewhr: <file://ewhr#>
 
-Ontology: <file://~/Documents/AI-ontologies/ERAS-EWHR-owl-manchester-axioms2.owl>
-Import:   <file://~/Documents/AI-ontologies/ERAS-NEP-owl-manchester-axioms.owl>
-Import:   <file://~/Documents/AI-ontologies/ERAS-TLO-owl-manchester-axioms.owl>
+Ontology: <http://example.org/robotics/eras-ewhr-owl-manchester-axioms2>
+Import:   <http://example.org/robotics/eras-nep>
+Import:   <http://example.org/robotics/eras-tlo>
 
 Annotations:
         rdfs:comment "An example definition of ERAS-EWHR concepts and relationships into OWL Axioms usin Manchester OWL syntax"

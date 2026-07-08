@@ -5,3 +5,8 @@ worlds/upload*
 aws-robomaker-smal*/
 *.bak
 **/__pycache__/
+
+# Generated ontology files and tools
+ontology/*.owlxml
+ontology/EWHR_integrated.owl
+ontology/robot.jar
