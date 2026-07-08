@@ -102,6 +102,32 @@ def generate_launch_description():
         emulate_tty=True
     )
 
+    # Include SLAM
+    slam_launch = TimerAction(
+        period=7.0,
+        actions=[
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(
+                    os.path.join(pkg_share, 'launch', 'slam.launch.py')
+                ),
+                launch_arguments={'use_sim_time': 'true'}.items()
+            )
+        ]
+    )
+
+    # Include Navigation
+    navigation_launch = TimerAction(
+        period=10.0,
+        actions=[
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(
+                    os.path.join(pkg_share, 'launch', 'navigation.launch.py')
+                ),
+                launch_arguments={'use_sim_time': 'true'}.items()
+            )
+        ]
+    )
+
     return LaunchDescription([
         gz_resource_path,
         declare_world_cmd,
@@ -111,5 +137,7 @@ def generate_launch_description():
         ros_gz_bridge,
         rviz,
         ontology_launch,
-        cmd_vel_filter
+        cmd_vel_filter,
+        slam_launch,
+        navigation_launch
     ])
