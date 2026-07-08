@@ -9,8 +9,6 @@ import sys
 import yaml
 from ament_index_python.packages import get_package_share_directory
 
-# Hardcoded path to owlready2 to avoid import errors in ROS
-sys.path.append("/home/krish/.pyenv/versions/webots-venv/lib/python3.11/site-packages")
 from owlready2 import *
 from startover.load_ontology import load_ewhr_world
 
@@ -25,7 +23,7 @@ class OntologyNode(Node):
             self.ewhr_ns = self.world.get_ontology("file://ewhr#")
             self.nep_ns = self.world.get_ontology("file://nep#")
             self.tlo_ns = self.world.get_ontology("file://tlo#")
-            
+
             # Map individuals
             self.robot = self.ewhr_ns.PR2_001
             self.get_logger().info("Ontology loaded and individuals mapped successfully.")
@@ -238,8 +236,8 @@ class OntologyNode(Node):
     def dispatch_drive_to_shelf(self):
         if self.is_navigating:
             return False
-        x = self.coords['shelf']['x']
-        y = self.coords['shelf']['y']
+        x = self.coords['waypoints']['shelf'][0]
+        y = self.coords['waypoints']['shelf'][1]
         self.get_logger().info(f"Dispatched: Drive_To_Shelf_Coordinates → Navigating to ({x}, {y})")
         self.send_nav_goal(x, y)
         return True
@@ -247,8 +245,8 @@ class OntologyNode(Node):
     def dispatch_drive_to_line(self):
         if self.is_navigating:
             return False
-        x = self.coords['assembly_line']['x']
-        y = self.coords['assembly_line']['y']
+        x = self.coords['waypoints']['assembly_line'][0]
+        y = self.coords['waypoints']['assembly_line'][1]
         self.get_logger().info(f"Dispatched: Drive_To_Line_Coordinates → Navigating to ({x}, {y})")
         self.send_nav_goal(x, y)
         return True
@@ -271,9 +269,10 @@ class OntologyNode(Node):
             self.get_logger().info("Cancelling active Nav2 goal...")
             self.nav_client.cancel_goal_async(self.nav_goal_handle)
 
-        # Send intermediate waypoint to bypass restricted zone
-        bx, by = 2.0, 0.0
-        self.get_logger().info(f"Sending bypass Nav2 goal to ({bx}, {by})")
+        # Send intermediate detour waypoint to bypass restricted zone
+        bx = self.coords['waypoints']['detour_to_shelf'][0]
+        by = self.coords['waypoints']['detour_to_shelf'][1]
+        self.get_logger().info(f"Sending bypass Nav2 goal to detour waypoint: ({bx}, {by})")
         self.send_nav_goal(bx, by)
         return True
 
@@ -328,8 +327,8 @@ class OntologyNode(Node):
         goal_msg = NavigateToPose.Goal()
         goal_msg.pose.header.frame_id = 'map'
         goal_msg.pose.header.stamp = self.get_clock().now().to_msg()
-        goal_msg.pose.pose.position.x = x
-        goal_msg.pose.pose.position.y = y
+        goal_msg.pose.pose.position.x = float(x)
+        goal_msg.pose.pose.position.y = float(y)
         goal_msg.pose.pose.orientation.w = 1.0
 
         self.get_logger().info(f"Sending goal to ({x}, {y})")
@@ -353,10 +352,14 @@ class OntologyNode(Node):
 def main(args=None):
     rclpy.init(args=args)
     node = OntologyNode()
-    if rclpy.ok():
+    try:
         rclpy.spin(node)
-    node.destroy_node()
-    rclpy.shutdown()
+    except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 if __name__ == '__main__':
     main()

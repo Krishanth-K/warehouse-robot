@@ -26,6 +26,8 @@ setup(
     zip_safe=True,
     maintainer='krish',
     maintainer_email='krishanth.k2006@gmail.com',
+    author='Manasha',
+    author_email='manashayoges06@gmail.com',
     description='TODO: Package description',
     license='TODO: License declaration',
     tests_require=['pytest'],
@@ -34,7 +36,8 @@ setup(
             'twist_stamper = startover.twist_stamper:main',
             'send_goal = startover.send_goal:main',
             'ontology_node = startover.ontology_node:main',
-            'situation_node = startover.situation_node:main'
+            'situation_node = startover.situation_node:main',
+            'test_situations.py = startover.test_situations:main'
         ],
     },
 )
