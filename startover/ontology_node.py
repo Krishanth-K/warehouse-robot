@@ -62,6 +62,7 @@ class OntologyNode(Node):
         self.pending_facts = set()
         self.is_navigating = False
         self.nav_goal_handle = None
+        self.nav_waypoints = []
 
         # 4. Dispatch Table Mapping AgentAction Short Names to local methods
         self.dispatch_table = {
@@ -247,8 +248,13 @@ class OntologyNode(Node):
             return "FAILURE"
         x = self.coords['shelf']['x']
         y = self.coords['shelf']['y']
-        self.get_logger().info(f"Dispatched: Drive_To_Shelf_Coordinates → Navigating to ({x}, {y})")
-        if self.send_nav_goal(x, y):
+        
+        # Option B: Provide intermediate waypoint to expand the SLAM map dynamically
+        self.nav_waypoints = [(2.5, 1.0), (x, y)]
+        nx, ny = self.nav_waypoints.pop(0)
+        
+        self.get_logger().info(f"Dispatched: Drive_To_Shelf_Coordinates → Sending intermediate waypoint ({nx}, {ny})")
+        if self.send_nav_goal(nx, ny):
             return "ASYNC_STARTED"
         return "FAILURE"
 
@@ -257,8 +263,13 @@ class OntologyNode(Node):
             return "FAILURE"
         x = self.coords['assembly_line']['x']
         y = self.coords['assembly_line']['y']
-        self.get_logger().info(f"Dispatched: Drive_To_Line_Coordinates → Navigating to ({x}, {y})")
-        if self.send_nav_goal(x, y):
+        
+        # Provide intermediate waypoint for safety
+        self.nav_waypoints = [(-2.0, 1.0), (x, y)]
+        nx, ny = self.nav_waypoints.pop(0)
+        
+        self.get_logger().info(f"Dispatched: Drive_To_Line_Coordinates → Sending intermediate waypoint ({nx}, {ny})")
+        if self.send_nav_goal(nx, ny):
             return "ASYNC_STARTED"
         return "FAILURE"
 
@@ -353,12 +364,19 @@ class OntologyNode(Node):
         
         status = future.result().status
         if status == 4: # SUCCEEDED
+            if len(self.nav_waypoints) > 0:
+                nx, ny = self.nav_waypoints.pop(0)
+                self.get_logger().info(f"Intermediate waypoint reached. Sending next waypoint to ({nx}, {ny})")
+                self.send_nav_goal(nx, ny)
+                return
+
             for fact_name in self.pending_facts:
                 self.asserted_facts.add(fact_name)
                 self.get_logger().info(f"[ONTO] Fact={fact_name} asserted into live graph upon Nav completion.")
             self.get_logger().info("Navigation goal execution completed successfully.")
         else:
             self.get_logger().warn(f"Navigation goal failed or canceled (Status: {status}). Facts not asserted.")
+            self.nav_waypoints.clear()
         self.pending_facts.clear()
 
 def main(args=None):
