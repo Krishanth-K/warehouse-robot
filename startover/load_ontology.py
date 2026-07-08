@@ -1,8 +1,8 @@
 import sys
 import os
 
-
-
+# Hardcoded path to owlready2 to avoid import errors in ROS
+sys.path.append("/home/krish/.pyenv/versions/webots-venv/lib/python3.11/site-packages")
 from owlready2 import *
 from ament_index_python.packages import get_package_share_directory
 
@@ -18,7 +18,7 @@ def load_ewhr_world():
 
     tbox_file = os.path.join(onto_dir, 'ERAS-EWHR-owl-manchester-axioms2.owl')
     abox_file = os.path.join(onto_dir, 'ERAS-EWHR-M0-instance-model.owl')
-    integrated_file = os.path.join(onto_dir, 'EWHR_integrated.owl')
+    integrated_file = os.path.join(onto_dir, 'EWHR_integrated_new.owl')
 
     # Append onto_path so owlready2 knows where to search
     if onto_dir not in owlready2.onto_path:
@@ -30,7 +30,7 @@ def load_ewhr_world():
         if os.path.exists(integrated_file):
             # Load the single merged RDF/XML file
             w = get_ontology(f"file://{integrated_file}").load()
-            print("[load_ontology] Successfully loaded EWHR_integrated.owl (RDF/XML).")
+            print("[load_ontology] Successfully loaded EWHR_integrated_new.owl (RDF/XML).")
         else:
             raise FileNotFoundError(f"Missing {integrated_file}. Please run 'make ontology'.")
     except Exception as e:

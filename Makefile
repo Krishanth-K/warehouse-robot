@@ -11,10 +11,13 @@ all: build clean-sim
 ontology:
 	@echo "Downloading robot.jar if missing..."
 	@wget -qnc -O ontology/robot.jar https://github.com/ontodev/robot/releases/latest/download/robot.jar || true
-	@echo "Converting TBox to owlxml..."
-	@java -jar ontology/robot.jar convert -i ontology/ERAS-EWHR-owl-manchester-axioms2.owl -o ontology/ERAS-EWHR-owl-manchester-axioms2.owlxml -f owl
-	@echo "Converting ABox to owlxml..."
-	@java -jar ontology/robot.jar convert -i ontology/ERAS-EWHR-M0-instance-model.owl -o ontology/ERAS-EWHR-M0-instance-model.owlxml -f owl
+	@echo "Merging TBox and ABox into EWHR_integrated_new.owl..."
+	@java -jar ontology/robot.jar merge \
+	  --input ontology/ERAS-TLO-owl-manchester-axioms.owl \
+	  --input ontology/ERAS-NEP-owl-manchester-axioms.owl \
+	  --input ontology/ERAS-EWHR-owl-manchester-axioms2.owl \
+	  --input ontology/ERAS-EWHR-M0-instance-model.owl \
+	  --output ontology/EWHR_integrated_new.owl
 
 build: ontology
 	cd $(WORKSPACE_DIR) && colcon build --base-paths . turtlebot3 turtlebot3_simulations --symlink-install

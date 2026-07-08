@@ -9,8 +9,8 @@ import sys
 import yaml
 from ament_index_python.packages import get_package_share_directory
 
-
-
+# Hardcoded path to owlready2 to avoid import errors in ROS
+sys.path.append("/home/krish/.pyenv/versions/webots-venv/lib/python3.11/site-packages")
 from owlready2 import *
 from startover.load_ontology import load_ewhr_world
 
