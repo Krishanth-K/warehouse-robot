@@ -115,7 +115,6 @@ def generate_launch_description():
                 ),
                 launch_arguments={
                     'use_sim_time': 'true',
-                    'map': os.path.join(pkg_share, 'maps', 'warehouse_map.yaml')
                 }.items()
             )
         ]
