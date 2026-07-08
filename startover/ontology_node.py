@@ -71,8 +71,8 @@ class OntologyNode(Node):
             "Set_Motor_Velocity_0.5": self.dispatch_set_speed_limit,
             "Calculate_New_Trajectory": self.dispatch_reroute,
             "Engage_Wheel_Brakes": self.dispatch_engage_brakes,
-            "Close_Gripper_Motor": self.dispatch_pick,
-            "Open_Gripper_Motor": self.dispatch_place,
+            "Close_Gripper_Motor": self.dispatch_noop_arm,
+            "Open_Gripper_Motor": self.dispatch_noop_arm,
             "Write_Mission_Text_File": self.dispatch_write_log
         }
 
@@ -83,7 +83,6 @@ class OntologyNode(Node):
         self.nav_client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
         self.speed_limit_pub = self.create_publisher(Float32, '/speed_limit', 10)
         self.cmd_vel_pub = self.create_publisher(Twist, '/cmd_vel', 10)
-        self.arm_cmd_pub = self.create_publisher(String, '/arm/command', 10)
 
         # 6. Traversal Cycle Timer (Every 2 seconds)
         self.reason_timer = self.create_timer(2.0, self.reason_cycle)
@@ -140,6 +139,9 @@ class OntologyNode(Node):
             is_one_shot = action.name in [
                 "Verify_Server_Credentials",
                 "Verify_LiDAR_and_Battery",
+                "Drive_To_Shelf_Coordinates",
+                "Drive_To_Line_Coordinates",
+                "Calculate_New_Trajectory",
                 "Close_Gripper_Motor",
                 "Open_Gripper_Motor",
                 "Write_Mission_Text_File"
@@ -283,18 +285,8 @@ class OntologyNode(Node):
         self.cmd_vel_pub.publish(twist)
         return True
 
-    def dispatch_pick(self):
-        self.get_logger().info("Dispatched: Close_Gripper_Motor → Sending PICK command to arm")
-        msg = String()
-        msg.data = "PICK"
-        self.arm_cmd_pub.publish(msg)
-        return True
-
-    def dispatch_place(self):
-        self.get_logger().info("Dispatched: Open_Gripper_Motor → Sending PLACE command to arm")
-        msg = String()
-        msg.data = "PLACE"
-        self.arm_cmd_pub.publish(msg)
+    def dispatch_noop_arm(self):
+        self.get_logger().warn("Dispatched: Arm action called but no arm present on TurtleBot Burger — no-op")
         return True
 
     def dispatch_write_log(self):
@@ -320,8 +312,8 @@ class OntologyNode(Node):
     # --- Nav2 Action Helpers ---
 
     def send_nav_goal(self, x, y):
-        if not self.nav_client.wait_for_server(timeout_sec=1.0):
-            self.get_logger().error("Nav2 server not available!")
+        if not self.nav_client.wait_for_server(timeout_sec=5.0):
+            self.get_logger().error("Nav2 server not available! Retrying next cycle.")
             return
 
         self.is_navigating = True

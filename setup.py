@@ -34,7 +34,8 @@ setup(
             'twist_stamper = startover.twist_stamper:main',
             'send_goal = startover.send_goal:main',
             'ontology_node = startover.ontology_node:main',
-            'situation_node = startover.situation_node:main'
+            'situation_node = startover.situation_node:main',
+            'cmd_vel_filter_node = startover.cmd_vel_filter_node:main'
         ],
     },
 )

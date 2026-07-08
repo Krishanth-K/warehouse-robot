@@ -3,7 +3,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 
 from launch import LaunchDescription
-from launch.actions import IncludeLaunchDescription, DeclareLaunchArgument, SetEnvironmentVariable
+from launch.actions import IncludeLaunchDescription, DeclareLaunchArgument, SetEnvironmentVariable, TimerAction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -82,6 +82,26 @@ def generate_launch_description():
         )
     )
 
+    # Include Ontology
+    ontology_launch = TimerAction(
+        period=5.0,
+        actions=[
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(
+                    os.path.join(pkg_share, 'launch', 'ontology.launch.py')
+                )
+            )
+        ]
+    )
+
+    # Include cmd_vel_filter for speed limits
+    cmd_vel_filter = Node(
+        package=package_name,
+        executable='cmd_vel_filter_node',
+        output='screen',
+        emulate_tty=True
+    )
+
     return LaunchDescription([
         gz_resource_path,
         declare_world_cmd,
@@ -89,5 +109,7 @@ def generate_launch_description():
         robot_state_publisher,
         spawn_turtlebot,
         ros_gz_bridge,
-        rviz
+        rviz,
+        ontology_launch,
+        cmd_vel_filter
     ])

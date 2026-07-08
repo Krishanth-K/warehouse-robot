@@ -47,17 +47,21 @@ class SituationNode(Node):
         self.current_y = 0.0
         self.human_near = False
         self.path_crosses_restricted = False
-        self.arm_status = "IDLE"
         self.start_time = self.get_clock().now()
+        self.last_plan_time = self.get_clock().now()
         
         # 3. ROS Subscriptions
         self.odom_sub = self.create_subscription(Odometry, '/odom', self.odom_callback, 10)
         self.humans_sub = self.create_subscription(String, '/humans', self.humans_callback, 10)
         self.plan_sub = self.create_subscription(Path, '/plan', self.plan_callback, 10)
-        self.arm_status_sub = self.create_subscription(String, '/arm/status', self.arm_status_callback, 10)
         
         # 4. ROS Publishers
         self.situation_pub = self.create_publisher(String, '/active_situation', 10)
+        
+        # Simulated Humans publisher
+        self.humans_pub = self.create_publisher(String, '/humans', 10)
+        self._human_pulse_on = False
+        self.create_timer(60.0, self._toggle_human_pulse)
         
         # 5. Timer to publish active situation (e.g. 0.5s frequency)
         self.pub_timer = self.create_timer(0.5, self.determine_and_publish_situation)
@@ -75,7 +79,15 @@ class SituationNode(Node):
         else:
             self.human_near = False
 
+    def _toggle_human_pulse(self):
+        self._human_pulse_on = not self._human_pulse_on
+        msg = String()
+        msg.data = "near" if self._human_pulse_on else "clear"
+        self.humans_pub.publish(msg)
+        self.get_logger().info(f"[SIM] /humans -> '{msg.data}'")
+
     def plan_callback(self, msg):
+        self.last_plan_time = self.get_clock().now()
         # Check if the Nav2 plan path crosses the restricted zone polygon
         poly = self.coords['restricted_zone']['polygon']
         crosses = False
@@ -86,9 +98,6 @@ class SituationNode(Node):
                 crosses = True
                 break
         self.path_crosses_restricted = crosses
-
-    def arm_status_callback(self, msg):
-        self.arm_status = msg.data.upper().strip()
 
     def is_point_in_polygon(self, x, y, poly):
         n = len(poly)
@@ -113,8 +122,13 @@ class SituationNode(Node):
         if self.human_near:
             msg.data = "Human_Proximity_Sit"
         elif self.path_crosses_restricted:
-            msg.data = "Restricted_Zone_Path_Sit"
-        else:
+            # Check for plan staleness
+            if (self.get_clock().now() - self.last_plan_time).nanoseconds / 1e9 > 5.0:
+                self.path_crosses_restricted = False
+            else:
+                msg.data = "Restricted_Zone_Path_Sit"
+        
+        if not msg.data:
             # Distance calculations
             th = self.coords['proximity_threshold_m']
             dist_base = ((self.current_x - self.coords['base_station']['x'])**2 + 
@@ -130,20 +144,8 @@ class SituationNode(Node):
             if uptime < 5.0:
                 # Startup phase
                 msg.data = "System_Startup_Sit"
-            elif self.arm_status == "HELD":
-                if dist_line < th:
-                    msg.data = "At_Assembly_Line_Sit"
-                else:
-                    msg.data = "Holding_Box_Sit"
-            elif self.arm_status == "PLACED" and dist_line < th:
-                msg.data = "Mission_Complete_Sit"
-            elif dist_shelf < th and self.arm_status != "HELD":
-                msg.data = "Box_Lift_Ready_Sit"
-            elif dist_base < th and self.arm_status == "IDLE":
+            elif dist_base < th:
                 msg.data = "At_Base_Station_Sit"
-            elif dist_line < th and self.arm_status == "IDLE":
-                # Arrived at line, but might not have picked or already finished
-                msg.data = "At_Assembly_Line_Sit"
             else:
                 # In transit - we don't assert a base situation
                 msg.data = ""
