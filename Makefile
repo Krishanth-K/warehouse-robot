@@ -1,7 +1,7 @@
 WORKSPACE_DIR = .
 WORLD ?= warehouse.world
 
-.PHONY: all build ontology sim rviz slam nav clean-sim
+.PHONY: all build ontology sim rviz slam nav clean-sim map-save
 
 all: build clean-sim
 	@echo "Launching simulation and RViz with $(WORLD)..."
@@ -37,3 +37,6 @@ slam:
 
 nav:
 	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && ros2 launch startover navigation.launch.py"
+
+map-save:
+	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && ros2 run nav2_map_server map_saver_cli -f $(WORKSPACE_DIR)/maps/warehouse_map --ros-args -p use_sim_time:=true"
