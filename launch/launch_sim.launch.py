@@ -102,8 +102,18 @@ def generate_launch_description():
         emulate_tty=True
     )
 
-    # SLAM is NOT started automatically.
-    # Run `make slam` in a separate terminal if you need to remap the warehouse.
+    # Include SLAM (publishes /map topic and map→odom TF required by Nav2)
+    slam_launch = TimerAction(
+        period=7.0,
+        actions=[
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(
+                    os.path.join(pkg_share, 'launch', 'slam.launch.py')
+                ),
+                launch_arguments={'use_sim_time': 'true'}.items()
+            )
+        ]
+    )
 
     # Include Navigation
     navigation_launch = TimerAction(
@@ -130,5 +140,6 @@ def generate_launch_description():
         rviz,
         ontology_launch,
         cmd_vel_filter,
+        slam_launch,
         navigation_launch
     ])
