@@ -61,7 +61,6 @@ class SituationNode(Node):
         # Simulated Humans publisher
         self.humans_pub = self.create_publisher(String, '/humans', 10)
         self._human_pulse_on = False
-        self.create_timer(60.0, self._toggle_human_pulse)
         
         # 5. Timer to publish active situation (e.g. 0.5s frequency)
         self.pub_timer = self.create_timer(0.5, self.determine_and_publish_situation)
@@ -78,13 +77,6 @@ class SituationNode(Node):
             self.human_near = True
         else:
             self.human_near = False
-
-    def _toggle_human_pulse(self):
-        self._human_pulse_on = not self._human_pulse_on
-        msg = String()
-        msg.data = "near" if self._human_pulse_on else "clear"
-        self.humans_pub.publish(msg)
-        self.get_logger().info(f"[SIM] /humans -> '{msg.data}'")
 
     def plan_callback(self, msg):
         self.last_plan_time = self.get_clock().now()

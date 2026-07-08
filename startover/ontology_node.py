@@ -59,6 +59,7 @@ class OntologyNode(Node):
         # 3. State tracking
         self.active_situation_name = ""
         self.asserted_facts = set()
+        self.pending_facts = set()
         self.is_navigating = False
         self.nav_goal_handle = None
 
@@ -212,55 +213,61 @@ class OntologyNode(Node):
             )
 
             # Dispatch
-            success = self.dispatch_action(action.name)
+            status = self.dispatch_action(action.name)
 
-            if success:
+            if status == "SYNC_SUCCESS":
                 # Assert established facts
                 for fact in est_facts:
                     if fact:
                         self.asserted_facts.add(fact.name)
                         self.get_logger().info(f"[ONTO] Fact={fact.name} asserted into live graph.")
+            elif status == "ASYNC_STARTED":
+                for fact in est_facts:
+                    if fact:
+                        self.pending_facts.add(fact.name)
 
     def dispatch_action(self, action_name):
         if action_name not in self.dispatch_table:
             self.get_logger().error(f"Action {action_name} not found in dispatch table!")
-            return False
+            return "FAILURE"
         return self.dispatch_table[action_name]()
 
     # --- Dispatch Table Callbacks ---
 
     def dispatch_verify_credentials(self):
         self.get_logger().info("Dispatched: Verify_Server_Credentials (Success)")
-        return True
+        return "SYNC_SUCCESS"
 
     def dispatch_verify_sensors(self):
         self.get_logger().info("Dispatched: Verify_LiDAR_and_Battery (Success)")
-        return True
+        return "SYNC_SUCCESS"
 
     def dispatch_drive_to_shelf(self):
         if self.is_navigating:
-            return False
+            return "FAILURE"
         x = self.coords['shelf']['x']
         y = self.coords['shelf']['y']
         self.get_logger().info(f"Dispatched: Drive_To_Shelf_Coordinates → Navigating to ({x}, {y})")
-        self.send_nav_goal(x, y)
-        return True
+        if self.send_nav_goal(x, y):
+            return "ASYNC_STARTED"
+        return "FAILURE"
 
     def dispatch_drive_to_line(self):
         if self.is_navigating:
-            return False
+            return "FAILURE"
         x = self.coords['assembly_line']['x']
         y = self.coords['assembly_line']['y']
         self.get_logger().info(f"Dispatched: Drive_To_Line_Coordinates → Navigating to ({x}, {y})")
-        self.send_nav_goal(x, y)
-        return True
+        if self.send_nav_goal(x, y):
+            return "ASYNC_STARTED"
+        return "FAILURE"
 
     def dispatch_set_speed_limit(self):
         msg = Float32()
         msg.data = 0.5
         self.speed_limit_pub.publish(msg)
         self.get_logger().info("Dispatched: Set_Motor_Velocity_0.5 → Speed limit set to 0.5 m/s")
-        return True
+        return "SYNC_SUCCESS"
 
     def reset_speed_limit(self):
         msg = Float32()
@@ -276,18 +283,19 @@ class OntologyNode(Node):
         # Send intermediate waypoint to bypass restricted zone
         bx, by = 2.0, 0.0
         self.get_logger().info(f"Sending bypass Nav2 goal to ({bx}, {by})")
-        self.send_nav_goal(bx, by)
-        return True
+        if self.send_nav_goal(bx, by):
+            return "ASYNC_STARTED"
+        return "FAILURE"
 
     def dispatch_engage_brakes(self):
         self.get_logger().info("Dispatched: Engage_Wheel_Brakes → Publishing zero velocity to hold base stable")
         twist = Twist()
         self.cmd_vel_pub.publish(twist)
-        return True
+        return "SYNC_SUCCESS"
 
     def dispatch_noop_arm(self):
         self.get_logger().warn("Dispatched: Arm action called but no arm present on TurtleBot Burger — no-op")
-        return True
+        return "SYNC_SUCCESS"
 
     def dispatch_write_log(self):
         self.get_logger().info("Dispatched: Write_Mission_Text_File → Writing mission_log.json")
@@ -304,17 +312,17 @@ class OntologyNode(Node):
             with open(log_path, 'w') as f:
                 json.dump(log_data, f, indent=4)
             self.get_logger().info(f"Log successfully written to {log_path}")
-            return True
+            return "SYNC_SUCCESS"
         except Exception as e:
             self.get_logger().error(f"Failed to write mission log: {e}")
-            return False
+            return "FAILURE"
 
     # --- Nav2 Action Helpers ---
 
     def send_nav_goal(self, x, y):
         if not self.nav_client.wait_for_server(timeout_sec=5.0):
             self.get_logger().error("Nav2 server not available! Retrying next cycle.")
-            return
+            return False
 
         self.is_navigating = True
         goal_msg = NavigateToPose.Goal()
@@ -327,11 +335,13 @@ class OntologyNode(Node):
         self.get_logger().info(f"Sending goal to ({x}, {y})")
         send_goal_future = self.nav_client.send_goal_async(goal_msg)
         send_goal_future.add_done_callback(self.goal_response_callback)
+        return True
 
     def goal_response_callback(self, future):
         goal_handle = future.result()
         if not goal_handle.accepted:
             self.is_navigating = False
+            self.pending_facts.clear()
             return
         self.nav_goal_handle = goal_handle
         get_result_future = goal_handle.get_result_async()
@@ -340,7 +350,16 @@ class OntologyNode(Node):
     def get_result_callback(self, future):
         self.is_navigating = False
         self.nav_goal_handle = None
-        self.get_logger().info("Navigation goal execution completed.")
+        
+        status = future.result().status
+        if status == 4: # SUCCEEDED
+            for fact_name in self.pending_facts:
+                self.asserted_facts.add(fact_name)
+                self.get_logger().info(f"[ONTO] Fact={fact_name} asserted into live graph upon Nav completion.")
+            self.get_logger().info("Navigation goal execution completed successfully.")
+        else:
+            self.get_logger().warn(f"Navigation goal failed or canceled (Status: {status}). Facts not asserted.")
+        self.pending_facts.clear()
 
 def main(args=None):
     rclpy.init(args=args)
