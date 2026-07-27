@@ -94,130 +94,75 @@ class OntologyNode(Node):
         self.active_situation_name = msg.data.strip()
 
     def reason_cycle(self):
-        if not self.active_situation_name:
-            # Publish default speed limit when human is not around and no situation gates it
-            self.reset_speed_limit()
+        """
+        Main ontology reasoning loop, executed every 2 seconds by a ROS timer.
+
+        Orchestrates the full bottom-up ABox traversal pipeline:
+
+            Situation  (sensor world entry point)
+                ↓  _resolve_situation()
+            AgentAction  (has_precondition⁻¹)
+                ↓  _resolve_agent_actions()
+            PlanAction   (is_implemented_by⁻¹)
+                ↓  _resolve_plan_action()
+            AgentPlan    (contains⁻¹)
+                ↓  _resolve_agent_plan()
+            Norm         (satisfies)
+                ↓  _verify_norm()
+            Dispatch ROS command
+
+        The traversal is bottom-up (AgentAction → AgentPlan) rather than
+        top-down because the only semantic bridge from the physical sensor
+        world into the OWL graph is the `has_precondition` property, which
+        is defined on AgentAction pointing to a Situation. There is no
+        direct ontology path from a Situation to a Plan.
+        """
+        # ── Stage 1: Resolve active Situation from sensor data ─────────────
+        active_sit = self._resolve_situation()
+        if not active_sit:
             return
 
-        # Find the Situation individual matching the name
-        sits = self.world.search(iri=f"*{self.active_situation_name}")
-        if not sits:
-            self.get_logger().warn(f"Situation {self.active_situation_name} not found in ontology.")
-            return
-        active_sit = sits[0]
-
-        # Reset speed limit if human proximity is cleared
-        if self.active_situation_name != "Human_Proximity_Sit":
-            self.reset_speed_limit()
-
-        # Update the live graph's PR2_001 recognizes situation
-        self.robot.recognizes = [active_sit]
-
-        # Find AgentAction where has_precondition == active_sit
-        active_actions = []
-        for action in self.world.search(type=self.ewhr_ns.AgentAction):
-            preconditions = getattr(action, "has_precondition", [])
-            if not isinstance(preconditions, list):
-                preconditions = [preconditions]
-            if active_sit in preconditions or any(p.name == active_sit.name for p in preconditions if hasattr(p, 'name')):
-                active_actions.append(action)
-
+        # ── Stage 2: Find AgentActions triggered by this Situation ─────────
+        active_actions = self._resolve_agent_actions(active_sit)
         if not active_actions:
             return
 
-        # Process each action matching the situation
+        # ── Stage 3–5: Walk the chain per action and dispatch if authorised ─
         for action in active_actions:
-            # Check established facts to avoid re-running one-shot actions
-            est_facts = getattr(action, "establishes", [])
-            if not isinstance(est_facts, list):
-                est_facts = [est_facts]
 
-            fact_already_asserted = False
-            for fact in est_facts:
-                if fact and fact.name in self.asserted_facts:
-                    fact_already_asserted = True
-
-            # Define one-shot actions
-            is_one_shot = action.name in [
-                "Verify_Server_Credentials",
-                "Verify_LiDAR_and_Battery",
-                "Drive_To_Shelf_Coordinates",
-                "Drive_To_Line_Coordinates",
-                "Calculate_New_Trajectory",
-                "Close_Gripper_Motor",
-                "Open_Gripper_Motor",
-                "Write_Mission_Text_File"
-            ]
-
-            if is_one_shot and fact_already_asserted:
+            # Stage 3a: Skip one-shot actions whose facts are already asserted
+            is_one_shot, est_facts, already_asserted = self._check_one_shot(action)
+            if is_one_shot and already_asserted:
                 continue
 
-            # Resolve PlanAction implemented_by this action
-            plan_action = None
-            for pa in self.world.search(type=self.ewhr_ns.PlanAction):
-                impls = getattr(pa, "is_implemented_by", [])
-                if not isinstance(impls, list):
-                    impls = [impls]
-                if action in impls or any(i.name == action.name for i in impls if hasattr(i, 'name')):
-                    plan_action = pa
-                    break
-
+            # Stage 3b: Resolve PlanAction (inverse lookup: is_implemented_by⁻¹)
+            plan_action = self._resolve_plan_action(action)
             if not plan_action:
-                self.get_logger().warn(f"No PlanAction implements AgentAction {action.name}")
                 continue
 
-            # Resolve AgentPlan containing PlanAction
-            plan = None
-            for p in self.world.search(type=self.ewhr_ns.AgentPlan):
-                contains = getattr(p, "contains", [])
-                if not isinstance(contains, list):
-                    contains = [contains]
-                if plan_action in contains or any(c.name == plan_action.name for c in contains if hasattr(c, 'name')):
-                    plan = p
-                    break
-
+            # Stage 4: Resolve AgentPlan (inverse lookup: contains⁻¹)
+            plan = self._resolve_agent_plan(plan_action)
             if not plan:
-                self.get_logger().warn(f"No AgentPlan contains PlanAction {plan_action.name}")
                 continue
 
-            # Verify Norm satisfaction
-            norms = getattr(plan, "satisfies", [])
-            if not isinstance(norms, list):
-                norms = [norms]
-
-            norm_activated = True  # Default to True if no norm satisfies check needed
-            if norms and any(n is not None for n in norms):
-                norm_activated = False
-                for norm in norms:
-                    if norm is None:
-                        continue
-                    state_vals = getattr(norm, "state", [])
-                    if not isinstance(state_vals, list):
-                        state_vals = [state_vals]
-                    for sv in state_vals:
-                        sv_name = getattr(sv, "name", str(sv)).lower()
-                        if "activated" in sv_name:
-                            norm_activated = True
-                            break
-                    if norm_activated:
-                        break
-
-            if not norm_activated:
-                self.get_logger().warn(f"Plan {plan.name} satisfies inactive Norm. Blocking action {action.name}.")
+            # Stage 5: Verify Norm activation — ethical gate before dispatch
+            norms, norm_ok = self._verify_norm(plan)
+            if not norm_ok:
+                self.get_logger().warn(
+                    f"Plan {plan.name} satisfies inactive Norm. Blocking action {action.name}."
+                )
                 continue
 
-            # Log formatted traversal:
-            # [ONTO] Situation=X_Sit → Plan=Y_Plan → Action=Z_Action → Norm=W_Norm (activated)
+            # ── Dispatch ───────────────────────────────────────────────────
             norm_names = ", ".join([n.name for n in norms if hasattr(n, 'name') and n is not None])
             self.get_logger().info(
-                f"[ONTO] Situation={active_sit.name} → Plan={plan.name} → Action={action.name} → Norm={norm_names} (activated)"
+                f"[ONTO] Situation={active_sit.name} → Plan={plan.name} "
+                f"→ Action={action.name} → Norm={norm_names} (activated)"
             )
 
-            # Dispatch
             status = self.dispatch_action(action.name)
 
             if status == "SYNC_SUCCESS":
-                # Assert established facts
                 for fact in est_facts:
                     if fact:
                         self.asserted_facts.add(fact.name)
@@ -226,6 +171,250 @@ class OntologyNode(Node):
                 for fact in est_facts:
                     if fact:
                         self.pending_facts.add(fact.name)
+
+    # ═══════════════════════════════════════════════════════════════════════
+    # Private Pipeline Stage Methods
+    # Each method corresponds to one hop in the bottom-up ABox traversal.
+    # ═══════════════════════════════════════════════════════════════════════
+
+    def _resolve_situation(self):
+        """
+        Stage 1 — Resolve the currently active Situation individual from the OWL graph.
+
+        The active situation name is written to `self.active_situation_name` by the
+        ROS subscriber callback `situation_callback`, which listens on the
+        `/active_situation` topic published by `situation_node.py`.
+
+        This method looks up the corresponding OWL individual in the live in-memory
+        graph using an IRI suffix match, then:
+          - Updates `PR2_001.recognizes` to point at the active Situation individual,
+            keeping the live ABox consistent with sensor reality.
+          - Resets the speed limit to default (1.5 m/s) if the situation is not
+            `Human_Proximity_Sit`, undoing any earlier speed cap.
+
+        Returns:
+            The matching OWL Situation individual, or None if:
+            - No situation has been asserted yet (empty string).
+            - The IRI is not found in the loaded ontology.
+        """
+        if not self.active_situation_name:
+            self.reset_speed_limit()
+            return None
+
+        sits = self.world.search(iri=f"*{self.active_situation_name}")
+        if not sits:
+            self.get_logger().warn(f"Situation {self.active_situation_name} not found in ontology.")
+            return None
+
+        active_sit = sits[0]
+
+        if self.active_situation_name != "Human_Proximity_Sit":
+            self.reset_speed_limit()
+
+        self.robot.recognizes = [active_sit]
+        return active_sit
+
+    def _resolve_agent_actions(self, active_sit):
+        """
+        Stage 2 — Find all AgentAction individuals whose precondition matches the active Situation.
+
+        This is the entry point into the OWL graph from the sensor world.
+        The property `has_precondition` is defined on AgentAction and points to a Situation:
+
+            AgentAction.has_precondition ──▶ Situation
+
+        Because we hold a Situation and want the AgentAction, this is an inverse lookup:
+
+            Situation ──has_precondition⁻¹──▶ AgentAction
+
+        The method iterates all AgentAction individuals in the ontology and collects
+        those whose `has_precondition` list includes the active Situation. A single
+        Situation may map to more than one AgentAction (e.g., `Box_Lift_Ready_Sit`
+        triggers both `Engage_Wheel_Brakes` and `Close_Gripper_Motor`).
+
+        Args:
+            active_sit: The OWL Situation individual resolved in Stage 1.
+
+        Returns:
+            A list of AgentAction individuals to process. Empty list if none match.
+        """
+        active_actions = []
+        for action in self.world.search(type=self.ewhr_ns.AgentAction):
+            preconditions = getattr(action, "has_precondition", [])
+            if not isinstance(preconditions, list):
+                preconditions = [preconditions]
+            if active_sit in preconditions or any(
+                p.name == active_sit.name for p in preconditions if hasattr(p, 'name')
+            ):
+                active_actions.append(action)
+        return active_actions
+
+    def _check_one_shot(self, action):
+        """
+        Stage 3a — Determine whether an AgentAction is one-shot and if it has already fired.
+
+        One-shot actions are actions that must execute exactly once per mission state
+        transition (e.g., `Drive_To_Shelf_Coordinates`, `Close_Gripper_Motor`). They
+        are identified by name. Repeating them on every 2-second cycle would cause
+        incorrect behaviour (e.g., the robot re-sending a Nav2 goal it is already
+        executing, or re-asserting a fact).
+
+        The check works by inspecting the `establishes` property on the AgentAction,
+        which links to an OWL Fact individual. If that Fact's name is already present
+        in `self.asserted_facts` (the in-memory set of confirmed facts), the action
+        has already been completed and should be skipped.
+
+        Args:
+            action: An AgentAction OWL individual.
+
+        Returns:
+            A tuple of (is_one_shot: bool, est_facts: list, already_asserted: bool):
+              - is_one_shot: True if this action should only fire once.
+              - est_facts: The list of Fact individuals this action establishes.
+              - already_asserted: True if at least one established fact is already
+                in the asserted set, meaning the action has previously succeeded.
+        """
+        est_facts = getattr(action, "establishes", [])
+        if not isinstance(est_facts, list):
+            est_facts = [est_facts]
+
+        one_shot_actions = {
+            "Verify_Server_Credentials",
+            "Verify_LiDAR_and_Battery",
+            "Drive_To_Shelf_Coordinates",
+            "Drive_To_Line_Coordinates",
+            "Calculate_New_Trajectory",
+            "Close_Gripper_Motor",
+            "Open_Gripper_Motor",
+            "Write_Mission_Text_File"
+        }
+
+        is_one_shot = action.name in one_shot_actions
+        already_asserted = any(
+            fact and fact.name in self.asserted_facts for fact in est_facts
+        )
+        return is_one_shot, est_facts, already_asserted
+
+    def _resolve_plan_action(self, action):
+        """
+        Stage 3b — Find the PlanAction that implements the given AgentAction.
+
+        In the EWHR ontology, the property `is_implemented_by` is defined on PlanAction
+        and points downward to an AgentAction:
+
+            PlanAction.is_implemented_by ──▶ AgentAction
+
+        Because we hold an AgentAction and want the parent PlanAction, this requires
+        an inverse lookup — we cannot navigate up directly:
+
+            AgentAction ──is_implemented_by⁻¹──▶ PlanAction
+
+        The method iterates all PlanAction individuals and returns the first one whose
+        `is_implemented_by` list contains the given AgentAction.
+
+        Args:
+            action: An AgentAction OWL individual resolved in Stage 2.
+
+        Returns:
+            The matching PlanAction OWL individual, or None if no PlanAction in the
+            ontology claims to implement this AgentAction (broken ABox chain).
+        """
+        for pa in self.world.search(type=self.ewhr_ns.PlanAction):
+            impls = getattr(pa, "is_implemented_by", [])
+            if not isinstance(impls, list):
+                impls = [impls]
+            if action in impls or any(i.name == action.name for i in impls if hasattr(i, 'name')):
+                return pa
+
+        self.get_logger().warn(f"No PlanAction implements AgentAction {action.name}")
+        return None
+
+    def _resolve_agent_plan(self, plan_action):
+        """
+        Stage 4 — Find the AgentPlan that contains the given PlanAction.
+
+        In the EWHR ontology, the property `contains` is defined on AgentPlan and
+        points downward to its constituent PlanAction individuals:
+
+            AgentPlan.contains ──▶ PlanAction
+
+        Because we hold a PlanAction and want the parent AgentPlan, this again requires
+        an inverse lookup:
+
+            PlanAction ──contains⁻¹──▶ AgentPlan
+
+        The method iterates all AgentPlan individuals and returns the first one whose
+        `contains` list includes the given PlanAction.
+
+        Args:
+            plan_action: A PlanAction OWL individual resolved in Stage 3b.
+
+        Returns:
+            The matching AgentPlan OWL individual, or None if no AgentPlan claims
+            to contain this PlanAction (broken ABox chain).
+        """
+        for p in self.world.search(type=self.ewhr_ns.AgentPlan):
+            contains = getattr(p, "contains", [])
+            if not isinstance(contains, list):
+                contains = [contains]
+            if plan_action in contains or any(
+                c.name == plan_action.name for c in contains if hasattr(c, 'name')
+            ):
+                return p
+
+        self.get_logger().warn(f"No AgentPlan contains PlanAction {plan_action.name}")
+        return None
+
+    def _verify_norm(self, plan):
+        """
+        Stage 5 — Verify that the AgentPlan satisfies an activated Norm.
+
+        This is the ethical gate: no action may be dispatched unless the AgentPlan
+        that authorises it is linked to a Norm whose state is `activated`.
+
+        The property `satisfies` is defined on AgentPlan and points directly to
+        one or more Norm individuals:
+
+            AgentPlan.satisfies ──▶ Norm
+            Norm.state          ──▶ NormState (e.g. activated, suspended, expired)
+
+        Unlike the previous two stages, this lookup is forward-direction — no
+        inverse traversal needed. The method inspects the `state` property of each
+        linked Norm. If any linked Norm has a state containing the string "activated",
+        the plan is considered ethically authorised and dispatch may proceed.
+
+        If the plan has no `satisfies` link at all (e.g., `Transport_To_Shelf_Plan`
+        has no norm in the ABox), the method defaults to authorised (True) to avoid
+        blocking actions whose ethical constraint is implicit rather than explicit.
+
+        Args:
+            plan: An AgentPlan OWL individual resolved in Stage 4.
+
+        Returns:
+            A tuple of (norms: list, norm_ok: bool):
+              - norms: The list of Norm individuals linked to this plan.
+              - norm_ok: True if dispatch is ethically authorised, False if blocked.
+        """
+        norms = getattr(plan, "satisfies", [])
+        if not isinstance(norms, list):
+            norms = [norms]
+
+        # Default to authorised when no norm is linked
+        if not norms or not any(n is not None for n in norms):
+            return norms, True
+
+        for norm in norms:
+            if norm is None:
+                continue
+            state_vals = getattr(norm, "state", [])
+            if not isinstance(state_vals, list):
+                state_vals = [state_vals]
+            for sv in state_vals:
+                sv_name = getattr(sv, "name", str(sv)).lower()
+                if "activated" in sv_name:
+                    return norms, True
+
+        return norms, False
 
     def dispatch_action(self, action_name):
         if action_name not in self.dispatch_table:
