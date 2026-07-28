@@ -7,6 +7,8 @@ from geometry_msgs.msg import Twist
 import os
 import sys
 import yaml
+import json
+import random
 from ament_index_python.packages import get_package_share_directory
 
 # Hardcoded path to owlready2 to avoid import errors in ROS
@@ -85,13 +87,60 @@ class OntologyNode(Node):
         self.nav_client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
         self.speed_limit_pub = self.create_publisher(Float32, '/speed_limit', 10)
         self.cmd_vel_pub = self.create_publisher(Twist, '/cmd_vel', 10)
+        self.telemetry_pub = self.create_publisher(String, '/ontology/decision_telemetry', 10)
 
-        # 6. Traversal Cycle Timer (Every 2 seconds)
-        self.reason_timer = self.create_timer(2.0, self.reason_cycle)
+        # 6. Traversal Cycle Timer (Every 1 second for dynamic fast reasoning)
+        self.reason_timer = self.create_timer(1.0, self.reason_cycle)
         self.get_logger().info("Ontology Node Graph Traversal + Dispatcher Initialized.")
 
     def situation_callback(self, msg):
         self.active_situation_name = msg.data.strip()
+
+    def publish_telemetry(self, stage=1, situation=None, active_actions=None, plan_action=None, plan=None, norm=None, norm_ok=True, dispatched_action=None, narrative=""):
+        try:
+            timestamp = self.get_clock().now().to_msg().sec + (self.get_clock().now().to_msg().nanosec / 1e9)
+            sit_name = situation.name if hasattr(situation, 'name') and situation else (self.active_situation_name or "None")
+
+            evaluations = []
+            if active_actions:
+                for act in active_actions:
+                    act_name = act.name if hasattr(act, 'name') else str(act)
+                    is_disp = (dispatched_action and act_name == dispatched_action)
+                    evaluations.append({
+                        "action_name": act_name,
+                        "status": "DISPATCHED" if is_disp else ("AUTHORIZED" if norm_ok else "FORBIDDEN"),
+                        "deontic_type": "PERMITTED" if norm_ok else "FORBIDDEN"
+                    })
+
+            telemetry = {
+                "timestamp": timestamp,
+                "active_situation": sit_name,
+                "stage": stage,
+                "traversal_chain": {
+                    "situation": sit_name,
+                    "agent_actions": [a.name for a in active_actions if hasattr(a, 'name')] if active_actions else [],
+                    "plan_action": plan_action.name if hasattr(plan_action, 'name') and plan_action else None,
+                    "agent_plan": plan.name if hasattr(plan, 'name') and plan else None,
+                    "norm": norm.name if hasattr(norm, 'name') and norm else None,
+                    "norm_ok": norm_ok
+                },
+                "robot_recognizes": [sit_name] if sit_name != "None" else [],
+                "evaluated_actions": evaluations,
+                "asserted_facts": sorted(list(self.asserted_facts)),
+                "pending_facts": sorted(list(self.pending_facts)),
+                "dispatched_action": dispatched_action,
+                "narrative": narrative,
+                "navigation_status": {
+                    "is_navigating": self.is_navigating,
+                    "waypoints_remaining": len(self.nav_waypoints)
+                }
+            }
+
+            msg = String()
+            msg.data = json.dumps(telemetry)
+            self.telemetry_pub.publish(msg)
+        except Exception as e:
+            self.get_logger().error(f"Failed to publish telemetry: {e}")
 
     def reason_cycle(self):
         """
@@ -120,11 +169,13 @@ class OntologyNode(Node):
         # ── Stage 1: Resolve active Situation from sensor data ─────────────
         active_sit = self._resolve_situation()
         if not active_sit:
+            self.publish_telemetry(stage=1, narrative="No active situation asserted from sensor world.")
             return
 
         # ── Stage 2: Find AgentActions triggered by this Situation ─────────
         active_actions = self._resolve_agent_actions(active_sit)
         if not active_actions:
+            self.publish_telemetry(stage=2, situation=active_sit, narrative=f"Situation {active_sit.name} resolved, but triggers no AgentActions.")
             return
 
         # ── Stage 3–5: Walk the chain per action and dispatch if authorised ─
@@ -133,23 +184,32 @@ class OntologyNode(Node):
             # Stage 3a: Skip one-shot actions whose facts are already asserted
             is_one_shot, est_facts, already_asserted = self._check_one_shot(action)
             if is_one_shot and already_asserted:
+                self.publish_telemetry(stage=3, situation=active_sit, active_actions=active_actions, narrative=f"Action {action.name} is one-shot and already asserted.")
                 continue
 
             # Stage 3b: Resolve PlanAction (inverse lookup: is_implemented_by⁻¹)
             plan_action = self._resolve_plan_action(action)
             if not plan_action:
+                self.publish_telemetry(stage=3, situation=active_sit, active_actions=active_actions, narrative=f"Action {action.name} has no implementing PlanAction.")
                 continue
 
             # Stage 4: Resolve AgentPlan (inverse lookup: contains⁻¹)
             plan = self._resolve_agent_plan(plan_action)
             if not plan:
+                self.publish_telemetry(stage=4, situation=active_sit, active_actions=active_actions, plan_action=plan_action, narrative=f"PlanAction {plan_action.name} is not contained in any AgentPlan.")
                 continue
 
             # Stage 5: Verify Norm activation — ethical gate before dispatch
             norms, norm_ok = self._verify_norm(plan)
+            first_norm = norms[0] if norms else None
             if not norm_ok:
                 self.get_logger().warn(
                     f"Plan {plan.name} satisfies inactive Norm. Blocking action {action.name}."
+                )
+                self.publish_telemetry(
+                    stage=5, situation=active_sit, active_actions=active_actions,
+                    plan_action=plan_action, plan=plan, norm=first_norm, norm_ok=False,
+                    narrative=f"Plan {plan.name} satisfies inactive Norm. Action {action.name} blocked by ethical gate."
                 )
                 continue
 
@@ -171,6 +231,13 @@ class OntologyNode(Node):
                 for fact in est_facts:
                     if fact:
                         self.pending_facts.add(fact.name)
+
+            self.publish_telemetry(
+                stage=5, situation=active_sit, active_actions=active_actions,
+                plan_action=plan_action, plan=plan, norm=first_norm, norm_ok=True,
+                dispatched_action=action.name,
+                narrative=f"Successfully traversed ontology graph and dispatched action {action.name} under norm authorization."
+            )
 
     # ═══════════════════════════════════════════════════════════════════════
     # Private Pipeline Stage Methods
@@ -197,13 +264,18 @@ class OntologyNode(Node):
             - No situation has been asserted yet (empty string).
             - The IRI is not found in the loaded ontology.
         """
-        if not self.active_situation_name:
-            self.reset_speed_limit()
-            return None
+        sit_name = self.active_situation_name
+        if sit_name == "Authorization_Required_Sit":
+            if "Authorized_Fact" in self.asserted_facts or "Fact_Server_Credentials_Verified" in self.asserted_facts:
+                sit_name = "System_Startup_Sit"
 
-        sits = self.world.search(iri=f"*{self.active_situation_name}")
+        if sit_name == "System_Startup_Sit":
+            if "System_Healthy_Fact" in self.asserted_facts or "Fact_LiDAR_and_Battery_Verified" in self.asserted_facts:
+                sit_name = "At_Base_Station_Sit"
+
+        sits = self.world.search(iri=f"*{sit_name}")
         if not sits:
-            self.get_logger().warn(f"Situation {self.active_situation_name} not found in ontology.")
+            self.get_logger().warn(f"Situation {sit_name} not found in ontology.")
             return None
 
         active_sit = sits[0]
@@ -291,8 +363,8 @@ class OntologyNode(Node):
 
         is_one_shot = action.name in one_shot_actions
         already_asserted = any(
-            fact and fact.name in self.asserted_facts for fact in est_facts
-        )
+            fact and (fact.name in self.asserted_facts or fact.name in self.pending_facts) for fact in est_facts
+        ) or (self.is_navigating and action.name in ["Drive_To_Shelf_Coordinates", "Drive_To_Line_Coordinates"])
         return is_one_shot, est_facts, already_asserted
 
     def _resolve_plan_action(self, action):
@@ -435,14 +507,24 @@ class OntologyNode(Node):
     def dispatch_drive_to_shelf(self):
         if self.is_navigating:
             return "FAILURE"
-        x = self.coords['shelf']['x']
-        y = self.coords['shelf']['y']
         
-        # Option B: Provide intermediate waypoint to expand the SLAM map dynamically
-        self.nav_waypoints = [(2.5, 1.0), (x, y)]
+        # Pick random target location across warehouse after initial checks
+        warehouse_targets = [
+            (4.0, 1.5),   # Shelf
+            (-3.0, 2.0),  # Assembly Line
+            (0.0, 0.0),   # Base Station
+            (2.0, -1.0),  # Aisle East
+            (-1.5, -1.5), # Aisle West
+            (1.5, 2.5),   # Corridor North
+            (-2.0, -0.5), # Storage Zone
+            (3.0, -0.5)   # Loading Dock
+        ]
+        target_x, target_y = random.choice(warehouse_targets)
+
+        self.nav_waypoints = [(target_x, target_y)]
         nx, ny = self.nav_waypoints.pop(0)
-        
-        self.get_logger().info(f"Dispatched: Drive_To_Shelf_Coordinates → Sending intermediate waypoint ({nx}, {ny})")
+
+        self.get_logger().info(f"[ONTO] Initial checks complete. Initiating random movement → Goal ({nx}, {ny})")
         if self.send_nav_goal(nx, ny):
             return "ASYNC_STARTED"
         return "FAILURE"
@@ -450,14 +532,20 @@ class OntologyNode(Node):
     def dispatch_drive_to_line(self):
         if self.is_navigating:
             return "FAILURE"
-        x = self.coords['assembly_line']['x']
-        y = self.coords['assembly_line']['y']
-        
-        # Provide intermediate waypoint for safety
-        self.nav_waypoints = [(-2.0, 1.0), (x, y)]
+
+        warehouse_targets = [
+            (-3.0, 2.0),  # Assembly Line
+            (4.0, 1.5),   # Shelf
+            (0.0, 0.0),   # Base Station
+            (2.0, 1.5),   # Midpoint East
+            (-1.5, 1.0)   # Midpoint West
+        ]
+        target_x, target_y = random.choice(warehouse_targets)
+
+        self.nav_waypoints = [(target_x, target_y)]
         nx, ny = self.nav_waypoints.pop(0)
-        
-        self.get_logger().info(f"Dispatched: Drive_To_Line_Coordinates → Sending intermediate waypoint ({nx}, {ny})")
+
+        self.get_logger().info(f"[ONTO] Initiating random movement → Goal ({nx}, {ny})")
         if self.send_nav_goal(nx, ny):
             return "ASYNC_STARTED"
         return "FAILURE"
@@ -520,19 +608,20 @@ class OntologyNode(Node):
     # --- Nav2 Action Helpers ---
 
     def send_nav_goal(self, x, y):
-        if not self.nav_client.wait_for_server(timeout_sec=5.0):
-            self.get_logger().error("Nav2 server not available! Retrying next cycle.")
-            return False
+        if not self.nav_client.wait_for_server(timeout_sec=1.0):
+            self.get_logger().warn(f"Nav2 action server initializing... Retrying goal dispatch to ({x}, {y})")
+            self.create_timer(1.0, lambda: self.send_nav_goal(x, y), clock=self.get_clock())
+            return True
 
         self.is_navigating = True
         goal_msg = NavigateToPose.Goal()
         goal_msg.pose.header.frame_id = 'map'
         goal_msg.pose.header.stamp = self.get_clock().now().to_msg()
-        goal_msg.pose.pose.position.x = x
-        goal_msg.pose.pose.position.y = y
+        goal_msg.pose.pose.position.x = float(x)
+        goal_msg.pose.pose.position.y = float(y)
         goal_msg.pose.pose.orientation.w = 1.0
 
-        self.get_logger().info(f"Sending goal to ({x}, {y})")
+        self.get_logger().info(f"Sending Nav2 goal to ({x}, {y})")
         send_goal_future = self.nav_client.send_goal_async(goal_msg)
         send_goal_future.add_done_callback(self.goal_response_callback)
         return True
@@ -562,7 +651,13 @@ class OntologyNode(Node):
             for fact_name in self.pending_facts:
                 self.asserted_facts.add(fact_name)
                 self.get_logger().info(f"[ONTO] Fact={fact_name} asserted into live graph upon Nav completion.")
-            self.get_logger().info("Navigation goal execution completed successfully.")
+
+            # Discard movement completion facts so subsequent reasoning cycles dynamically initiate new random movement
+            self.asserted_facts.discard("Fact_Shelf_Coordinates_Reached")
+            self.asserted_facts.discard("Fact_Line_Coordinates_Reached")
+            self.asserted_facts.discard("Fact_Base_Coordinates_Reached")
+
+            self.get_logger().info("Navigation goal reached. Ready for next dynamic random movement.")
         else:
             self.get_logger().warn(f"Navigation goal failed or canceled (Status: {status}). Facts not asserted.")
             self.nav_waypoints.clear()

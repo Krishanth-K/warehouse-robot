@@ -130,6 +130,14 @@ def generate_launch_description():
         ]
     )
 
+    # Web UI Telemetry Dashboard Server
+    ui_server = Node(
+        package=package_name,
+        executable='ontology_ui_server',
+        output='screen',
+        emulate_tty=True
+    )
+
     return LaunchDescription([
         gz_resource_path,
         declare_world_cmd,
@@ -141,5 +149,6 @@ def generate_launch_description():
         ontology_launch,
         cmd_vel_filter,
         slam_launch,
-        navigation_launch
+        navigation_launch,
+        ui_server
     ])

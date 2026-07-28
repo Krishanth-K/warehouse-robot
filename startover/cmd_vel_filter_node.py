@@ -8,10 +8,11 @@ class CmdVelFilter(Node):
     def __init__(self):
         super().__init__('cmd_vel_filter')
         self.speed_limit = 1.5  # default max m/s
-        self.create_subscription(Twist,  '/cmd_vel_nav',   self.vel_callback,   10)
-        self.create_subscription(Float32, '/speed_limit',  self.limit_callback, 10)
+        self.create_subscription(Twist,  '/cmd_vel_nav',    self.vel_callback,   10)
+        self.create_subscription(Twist,  '/cmd_vel_teleop', self.vel_callback,   10)
+        self.create_subscription(Float32, '/speed_limit',   self.limit_callback, 10)
         self.pub = self.create_publisher(Twist, '/cmd_vel', 10)
-        self.get_logger().info("CmdVel Filter Node started. Forwarding /cmd_vel_nav -> /cmd_vel with speed limit.")
+        self.get_logger().info("CmdVel Filter Node started. Forwarding /cmd_vel_nav & /cmd_vel_teleop -> /cmd_vel with speed limit.")
 
     def limit_callback(self, msg):
         if msg.data != self.speed_limit:
@@ -37,7 +38,8 @@ def main(args=None):
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 if __name__ == '__main__':
     main()

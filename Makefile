@@ -1,7 +1,7 @@
 WORKSPACE_DIR = .
 WORLD ?= warehouse.world
 
-.PHONY: all build ontology sim rviz slam nav clean-sim map-save
+.PHONY: all build ontology sim rviz slam nav clean-sim map-save ui log-ontology
 
 all: build clean-sim
 	@echo "Launching simulation and RViz with $(WORLD)..."
@@ -40,3 +40,12 @@ nav:
 
 map-save:
 	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && ros2 run nav2_map_server map_saver_cli -f $(WORKSPACE_DIR)/maps/warehouse_map --ros-args -p use_sim_time:=true"
+
+ui:
+	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && ros2 run startover ontology_ui_server"
+
+log-ontology:
+	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && ros2 run startover ontology_logging_node"
+
+teleop:
+	bash -c "export TURTLEBOT3_MODEL=burger && source /opt/ros/jazzy/setup.bash && ros2 run turtlebot3_teleop teleop_keyboard"

@@ -130,19 +130,13 @@ class SituationNode(Node):
             dist_line = ((self.current_x - self.coords['assembly_line']['x'])**2 + 
                          (self.current_y - self.coords['assembly_line']['y'])**2)**0.5
             
-            # Mission stages
-            uptime = (self.get_clock().now() - self.start_time).nanoseconds / 1e9
-            
-            if uptime < 5.0:
-                # Startup phase
-                msg.data = "System_Startup_Sit"
-            elif dist_base < th:
-                msg.data = "At_Base_Station_Sit"
+            # Dynamic continuous canonical OWL workflow situation determination
+            if dist_base < th:
+                msg.data = "Authorization_Required_Sit"
             else:
-                # In transit - we don't assert a base situation
-                msg.data = ""
+                msg.data = "At_Base_Station_Sit"
 
-        # Publish the identified active situation
+        # Publish the identified active situation dynamically
         self.situation_pub.publish(msg)
 
 def main(args=None):
@@ -154,7 +148,8 @@ def main(args=None):
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 if __name__ == '__main__':
     main()

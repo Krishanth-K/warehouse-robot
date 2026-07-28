@@ -22,6 +22,11 @@ setup(
         (os.path.join('share', package_name, 'worlds', 'warehouse'), glob('worlds/warehouse/model.*')),
         (os.path.join('share', package_name, 'worlds', 'warehouse', 'meshes'), glob('worlds/warehouse/meshes/*')),
         (os.path.join('share', package_name, 'ontology'), glob('ontology/*.owl')),
+        (os.path.join('share', package_name, 'web_ui'), [
+            os.path.join('startover', 'web_ui', 'index.html'),
+            os.path.join('startover', 'web_ui', 'style.css'),
+            os.path.join('startover', 'web_ui', 'app.js')
+        ]),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
@@ -36,7 +41,9 @@ setup(
             'send_goal = startover.send_goal:main',
             'ontology_node = startover.ontology_node:main',
             'situation_node = startover.situation_node:main',
-            'cmd_vel_filter_node = startover.cmd_vel_filter_node:main'
+            'cmd_vel_filter_node = startover.cmd_vel_filter_node:main',
+            'ontology_logging_node = startover.ontology_logging_node:main',
+            'ontology_ui_server = startover.ontology_ui_server:main'
         ],
     },
 )
