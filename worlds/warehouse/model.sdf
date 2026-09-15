@@ -16,16 +16,55 @@
         </geometry>
       </visual>
 
-      <!-- Collision: same mesh used for physics -->
-      <!-- <collision name="warehouse_collision">
-        <pose>0 0 0 1.570796 0 0</pose>
-        <geometry>
-          <mesh>
-            <uri>meshes/wh3.glb</uri>
-            <scale>1 1 1</scale>
-          </mesh>
-        </geometry>
-      </collision> -->
+      <!-- ============================================================
+           COLLISION WALLS — box approximations of the warehouse shell.
+           The GLB mesh cannot be used for physics (Gazebo Sim 8 / gz8
+           does not support GLB collision meshes reliably).
+           Dimensions estimated from the warehouse visual at scale 1:1.
+           Adjust x/y/size values if the visual doesn't match exactly.
+           ============================================================ -->
+
+      <!-- South wall -->
+      <collision name="wall_south">
+        <pose>0 -10.0 1.5 0 0 0</pose>
+        <geometry><box><size>22.0 0.3 3.0</size></box></geometry>
+      </collision>
+
+      <!-- North wall -->
+      <collision name="wall_north">
+        <pose>0 10.0 1.5 0 0 0</pose>
+        <geometry><box><size>22.0 0.3 3.0</size></box></geometry>
+      </collision>
+
+      <!-- West wall -->
+      <collision name="wall_west">
+        <pose>-11.0 0 1.5 0 0 0</pose>
+        <geometry><box><size>0.3 20.0 3.0</size></box></geometry>
+      </collision>
+
+      <!-- East wall -->
+      <collision name="wall_east">
+        <pose>11.0 0 1.5 0 0 0</pose>
+        <geometry><box><size>0.3 20.0 3.0</size></box></geometry>
+      </collision>
+
+      <!-- Interior shelf / rack column A (right side ~x=5) -->
+      <collision name="shelf_col_A">
+        <pose>5.5 0 1.0 0 0 0</pose>
+        <geometry><box><size>0.4 6.0 2.0</size></box></geometry>
+      </collision>
+
+      <!-- Interior shelf / rack column B (left side ~x=-5) -->
+      <collision name="shelf_col_B">
+        <pose>-5.5 0 1.0 0 0 0</pose>
+        <geometry><box><size>0.4 6.0 2.0</size></box></geometry>
+      </collision>
+
+      <!-- Central storage block -->
+      <collision name="central_block">
+        <pose>0 4.0 0.75 0 0 0</pose>
+        <geometry><box><size>3.0 2.0 1.5</size></box></geometry>
+      </collision>
 
     </link>
   </model>

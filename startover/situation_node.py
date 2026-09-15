@@ -2,6 +2,7 @@ import rclpy
 from rclpy.node import Node
 from std_msgs.msg import String
 from nav_msgs.msg import Odometry, Path
+from sensor_msgs.msg import LaserScan
 import yaml
 import os
 from ament_index_python.packages import get_package_share_directory
@@ -46,14 +47,17 @@ class SituationNode(Node):
         self.current_x = 0.0
         self.current_y = 0.0
         self.human_near = False
+        self.obstacle_detected = False
         self.path_crosses_restricted = False
         self.start_time = self.get_clock().now()
         self.last_plan_time = self.get_clock().now()
+        self.last_scan_time = self.get_clock().now()
         
         # 3. ROS Subscriptions
         self.odom_sub = self.create_subscription(Odometry, '/odom', self.odom_callback, 10)
         self.humans_sub = self.create_subscription(String, '/humans', self.humans_callback, 10)
         self.plan_sub = self.create_subscription(Path, '/plan', self.plan_callback, 10)
+        self.scan_sub = self.create_subscription(LaserScan, '/scan', self.scan_callback, 10)
         
         # 4. ROS Publishers
         self.situation_pub = self.create_publisher(String, '/active_situation', 10)
@@ -77,6 +81,32 @@ class SituationNode(Node):
             self.human_near = True
         else:
             self.human_near = False
+
+    def scan_callback(self, msg):
+        # Inspect front arc (e.g. ±30° around 0° angle) for obstacles within 0.8 meters
+        if not msg.ranges:
+            return
+        
+        num_ranges = len(msg.ranges)
+        # Check indices near front (index 0 and end of array for 360 LIDAR, or middle for 180 LIDAR)
+        front_arc_indices = list(range(0, min(30, num_ranges))) + list(range(max(0, num_ranges - 30), num_ranges))
+        
+        obstacle_in_front = False
+        threshold_m = 0.8
+        
+        for idx in front_arc_indices:
+            r = msg.ranges[idx]
+            if msg.range_min < r < threshold_m:
+                obstacle_in_front = True
+                break
+                
+        if obstacle_in_front:
+            self.obstacle_detected = True
+            self.last_scan_time = self.get_clock().now()
+        else:
+            # Clear scan obstacle flag if clear for 2 seconds
+            if (self.get_clock().now() - self.last_scan_time).nanoseconds / 1e9 > 2.0:
+                self.obstacle_detected = False
 
     def plan_callback(self, msg):
         self.last_plan_time = self.get_clock().now()
@@ -113,11 +143,11 @@ class SituationNode(Node):
         # Determine active situation based on prioritized conditions
         if self.human_near:
             msg.data = "Human_Proximity_Sit"
-        elif self.path_crosses_restricted:
+        elif self.obstacle_detected or self.path_crosses_restricted:
             # Check for plan staleness
-            if (self.get_clock().now() - self.last_plan_time).nanoseconds / 1e9 > 5.0:
+            if self.path_crosses_restricted and (self.get_clock().now() - self.last_plan_time).nanoseconds / 1e9 > 5.0:
                 self.path_crosses_restricted = False
-            else:
+            if self.obstacle_detected or self.path_crosses_restricted:
                 msg.data = "Restricted_Zone_Path_Sit"
         
         if not msg.data:
@@ -128,7 +158,7 @@ class SituationNode(Node):
             dist_shelf = ((self.current_x - self.coords['shelf']['x'])**2 + 
                           (self.current_y - self.coords['shelf']['y'])**2)**0.5
             dist_line = ((self.current_x - self.coords['assembly_line']['x'])**2 + 
-                         (self.current_y - self.coords['assembly_line']['y'])**2)**0.5
+                          (self.current_y - self.coords['assembly_line']['y'])**2)**0.5
             
             # Dynamic continuous canonical OWL workflow situation determination
             if dist_base < th:

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Ontology Reasoning & Gazebo Simulation Telemetry UI</title>
+  <title>Ontology Reasoning Visualizer & Decision Engine</title>
   
   <!-- Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -28,18 +28,31 @@
         </div>
       </div>
 
+      <!-- Navigation Bar Tabs -->
+      <nav class="nav-bar">
+        <button class="nav-tab active" data-target="page-graph">
+          <span class="tab-icon">🕸️</span> OWL Graph ABox Traversal
+        </button>
+        <button class="nav-tab" data-target="page-deontic">
+          <span class="tab-icon">⚖️</span> Deontic Norm & Authorization Engine
+        </button>
+        <button class="nav-tab" data-target="page-events">
+          <span class="tab-icon">📜</span> Synchronized Reasoning Event Stream
+        </button>
+      </nav>
+
       <div class="header-controls">
         <!-- Manual Situation Trigger -->
         <div class="trigger-group">
           <label for="situationSelect">Trigger Situation:</label>
           <select id="situationSelect">
-            <option value="Server_Credentials_Unverified_Sit">Server_Credentials_Unverified_Sit</option>
-            <option value="LiDAR_and_Battery_Unverified_Sit">LiDAR_and_Battery_Unverified_Sit</option>
-            <option value="Shelf_Coordinates_Not_Reached_Sit">Shelf_Coordinates_Not_Reached_Sit</option>
-            <option value="Line_Coordinates_Not_Reached_Sit">Line_Coordinates_Not_Reached_Sit</option>
+            <option value="Authorization_Required_Sit">Authorization_Required_Sit</option>
+            <option value="System_Startup_Sit">System_Startup_Sit</option>
+            <option value="At_Base_Station_Sit">At_Base_Station_Sit</option>
             <option value="Human_Proximity_Sit">Human_Proximity_Sit</option>
-            <option value="Dynamic_Obstacle_Sit">Dynamic_Obstacle_Sit</option>
-            <option value="Emergency_Stop_Sit">Emergency_Stop_Sit</option>
+            <option value="Restricted_Zone_Path_Sit">Restricted_Zone_Path_Sit</option>
+            <option value="Holding_Box_Sit">Holding_Box_Sit</option>
+            <option value="Mission_Complete_Sit">Mission_Complete_Sit</option>
           </select>
           <button id="triggerBtn" class="btn btn-primary">Inject</button>
         </div>
@@ -52,126 +65,99 @@
       </div>
     </header>
 
-    <!-- Main Dashboard Grid -->
-    <main class="dashboard-grid">
+    <!-- Main Content Area with Page Views -->
+    <main class="app-content">
 
-      <!-- Panel 1: Gazebo 2D Robot Sync View -->
-      <section class="panel canvas-panel">
-        <div class="panel-header">
-          <h2><span class="panel-icon">🗺️</span> Gazebo Robot 2D Live View</h2>
-          <div class="metrics-pill" id="poseDisplay">X: 0.00 | Y: 0.00 | Yaw: 0.0°</div>
-        </div>
-        <div class="canvas-wrapper">
-          <canvas id="gazeboCanvas"></canvas>
-          <div class="overlay-legend">
-            <span class="legend-item"><span class="color-box legend-robot"></span> Robot</span>
-            <span class="legend-item"><span class="color-box legend-path"></span> Odometry Trail</span>
-            <span class="legend-item"><span class="color-box legend-shelf"></span> Target Shelf</span>
-            <span class="legend-item"><span class="color-box legend-assembly"></span> Assembly Line</span>
-          </div>
-
-          <!-- Teleop Controls Overlay -->
-          <div class="overlay-teleop">
-            <div class="teleop-title">🎮 Manual Teleop (WASD / Arrows)</div>
-            <div class="dpad-grid">
-              <div></div>
-              <button class="teleop-btn" id="btnFwd" title="Forward (W / ↑)">▲</button>
-              <div></div>
-              <button class="teleop-btn" id="btnLeft" title="Turn Left (A / ←)">◀</button>
-              <button class="teleop-btn btn-stop" id="btnStop" title="Stop (Space / S)">■</button>
-              <button class="teleop-btn" id="btnRight" title="Turn Right (D / →)">▶</button>
-              <div></div>
-              <button class="teleop-btn" id="btnBack" title="Backward (X / ↓)">▼</button>
-              <div></div>
+      <!-- Page 1: Interactive OWL Traversal Graph Visualizer -->
+      <div id="page-graph" class="page-view active">
+        <section class="panel graph-panel">
+          <div class="panel-header">
+            <h2><span class="panel-icon">🕸️</span> OWL Graph ABox Traversal</h2>
+            <div class="graph-legend">
+              <span class="badge badge-sit">Situation</span> → 
+              <span class="badge badge-act">AgentAction</span> → 
+              <span class="badge badge-planact">PlanAction</span> → 
+              <span class="badge badge-plan">AgentPlan</span> → 
+              <span class="badge badge-norm">Norm</span>
             </div>
           </div>
-        </div>
-        <div class="robot-telemetry-bar">
-          <div class="telemetry-item">
-            <span class="label">Linear Speed</span>
-            <span class="value" id="linSpeed">0.00 m/s</span>
+          <div class="cy-container-wrapper">
+            <div id="cy"></div>
           </div>
-          <div class="telemetry-item">
-            <span class="label">Angular Speed</span>
-            <span class="value" id="angSpeed">0.00 rad/s</span>
+          <div class="graph-status-footer">
+            <span class="label">Active Pipeline Stage:</span>
+            <span class="value" id="pipelineStage">Stage 1 — Resolving Situation...</span>
           </div>
-          <div class="telemetry-item">
-            <span class="label">Active Speed Limit</span>
-            <span class="valueHighlight" id="speedLimit">1.50 m/s</span>
-          </div>
-          <div class="telemetry-item">
-            <span class="label">Nav2 Status</span>
-            <span class="badge badge-neutral" id="navBadge">IDLE</span>
-          </div>
-        </div>
-      </section>
+        </section>
+      </div>
 
-      <!-- Panel 2: Interactive OWL Traversal Graph Visualizer -->
-      <section class="panel graph-panel">
-        <div class="panel-header">
-          <h2><span class="panel-icon">🕸️</span> OWL Graph ABox Traversal</h2>
-          <div class="graph-legend">
-            <span class="badge badge-sit">Situation</span> → 
-            <span class="badge badge-act">AgentAction</span> → 
-            <span class="badge badge-planact">PlanAction</span> → 
-            <span class="badge badge-plan">AgentPlan</span> → 
-            <span class="badge badge-norm">Norm</span>
+      <!-- Page 2: Deontic Norm & Ethical Authorization Engine -->
+      <div id="page-deontic" class="page-view">
+        <section class="panel norm-panel">
+          <div class="panel-header">
+            <h2><span class="panel-icon">⚖️</span> Deontic Norm & Authorization Engine</h2>
           </div>
-        </div>
-        <div class="cy-container-wrapper">
-          <div id="cy"></div>
-        </div>
-        <div class="graph-status-footer">
-          <span class="label">Active Pipeline Stage:</span>
-          <span class="value" id="pipelineStage">Stage 1 — Resolving Situation...</span>
-        </div>
-      </section>
-
-      <!-- Panel 3: Deontic Norm & Ethical Authorization Card -->
-      <section class="panel norm-panel">
-        <div class="panel-header">
-          <h2><span class="panel-icon">⚖️</span> Deontic Norm & Authorization Engine</h2>
-        </div>
-        <div class="panel-body">
-          <div class="norm-card">
-            <div class="norm-header">
-              <span class="norm-title" id="activeNormName">Norm_Verify_Identity</span>
-              <span class="badge badge-success" id="deonticStatusBadge">PERMITTED</span>
+          <div class="panel-body">
+            <div class="norm-card">
+              <div class="norm-header">
+                <span class="norm-title" id="activeNormName">Norm_Verify_Identity</span>
+                <span class="badge badge-success" id="deonticStatusBadge">PERMITTED</span>
+              </div>
+              <p class="norm-description" id="reasonNarrative">
+                Bottom-up traversal completed successfully. Situation matched preconditions, PlanAction resolved, and Norm authorization confirmed.
+              </p>
             </div>
-            <p class="norm-description" id="reasonNarrative">
-              Bottom-up traversal completed successfully. Situation matched preconditions, PlanAction resolved, and Norm authorization confirmed.
-            </p>
-          </div>
 
-          <div class="facts-section">
-            <h3>Asserted Knowledge Graph (ABox) Facts</h3>
-            <div class="facts-chips" id="assertedFactsList">
-              <span class="chip chip-empty">No facts asserted yet</span>
+            <div class="deontic-grid">
+              <div class="facts-section">
+                <h3>Asserted Knowledge Graph (ABox) Facts</h3>
+                <div class="facts-chips" id="assertedFactsList">
+                  <span class="chip chip-empty">No facts asserted yet</span>
+                </div>
+              </div>
+
+              <div class="facts-section">
+                <h3>Pending Facts (Awaiting Navigation/Action Completion)</h3>
+                <div class="facts-chips" id="pendingFactsList">
+                  <span class="chip chip-empty">No pending facts</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Pipeline & Chain Breakdown -->
+            <div class="traversal-chain-card">
+              <h3>Active Traversal Chain Summary</h3>
+              <div class="chain-flow" id="chainFlowSummary">
+                <div class="chain-step"><span class="step-label">Situation</span><span class="step-val" id="chainSit">—</span></div>
+                <div class="chain-arrow">→</div>
+                <div class="chain-step"><span class="step-label">Action</span><span class="step-val" id="chainAct">—</span></div>
+                <div class="chain-arrow">→</div>
+                <div class="chain-step"><span class="step-label">Plan Action</span><span class="step-val" id="chainPAct">—</span></div>
+                <div class="chain-arrow">→</div>
+                <div class="chain-step"><span class="step-label">Agent Plan</span><span class="step-val" id="chainPlan">—</span></div>
+                <div class="chain-arrow">→</div>
+                <div class="chain-step"><span class="step-label">Deontic Norm</span><span class="step-val" id="chainNorm">—</span></div>
+              </div>
             </div>
           </div>
+        </section>
+      </div>
 
-          <div class="facts-section">
-            <h3>Pending Facts (Awaiting Navigation/Action Completion)</h3>
-            <div class="facts-chips" id="pendingFactsList">
-              <span class="chip chip-empty">No pending facts</span>
+      <!-- Page 3: Live Event Log & Telemetry Timeline -->
+      <div id="page-events" class="page-view">
+        <section class="panel log-panel">
+          <div class="panel-header">
+            <h2><span class="panel-icon">📜</span> Synchronized Reasoning Event Stream</h2>
+            <button class="btn btn-small" id="clearLogBtn">Clear Log</button>
+          </div>
+          <div class="log-stream-container" id="logStream">
+            <div class="log-entry info-entry">
+              <span class="log-time">[00:00:00]</span>
+              <span class="log-msg">System initialized. Awaiting live ontology telemetry from ROS 2...</span>
             </div>
           </div>
-        </div>
-      </section>
-
-      <!-- Panel 4: Live Event Log & Telemetry Timeline -->
-      <section class="panel log-panel">
-        <div class="panel-header">
-          <h2><span class="panel-icon">📜</span> Synchronized Reasoning Event Stream</h2>
-          <button class="btn btn-small" id="clearLogBtn">Clear Log</button>
-        </div>
-        <div class="log-stream-container" id="logStream">
-          <div class="log-entry info-entry">
-            <span class="log-time">[00:00:00]</span>
-            <span class="log-msg">System initialized. Awaiting live ontology telemetry from ROS 2...</span>
-          </div>
-        </div>
-      </section>
+        </section>
+      </div>
 
     </main>
   </div>

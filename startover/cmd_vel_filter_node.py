@@ -1,33 +1,128 @@
+"""
+cmd_vel_filter_node.py
+
+Velocity gatekeeper between teleop/Nav2 and the Gazebo DiffDrive plugin.
+
+Responsibilities:
+  1. Accept Twist from Nav2      on /cmd_vel_nav    (plain Twist)
+  2. Accept TwistStamped from    /cmd_vel_teleop    (ROS 2 Jazzy turtlebot3_teleop)
+  3. Apply a configurable speed limit from /speed_limit (set by ontology)
+  4. HARD STOP: when /ontology_veto = True, zero ALL outgoing velocity
+     regardless of what teleop or Nav2 commands.
+  5. EMERGENCY STOP: when LiDAR detects object < ESTOP_DIST in the
+     front arc, zero velocity and latch until the path is clear.
+
+Output: /cmd_vel  →  ros_gz_bridge  →  Gazebo DiffDrive plugin
+"""
+
+import math
 import rclpy
 from rclpy.node import Node
-from geometry_msgs.msg import Twist
-from std_msgs.msg import Float32
-import math
+from geometry_msgs.msg import Twist, TwistStamped
+from std_msgs.msg import Float32, Bool
+from sensor_msgs.msg import LaserScan
+
+# Distance (m) at which the E-stop kicks in (front arc, ±30 indices)
+ESTOP_DIST   = 0.35   # hard emergency stop — ~robot radius + margin
+SLOW_DIST    = 0.80   # already handled by ontology, but double-checked here
+
 
 class CmdVelFilter(Node):
     def __init__(self):
         super().__init__('cmd_vel_filter')
-        self.speed_limit = 1.5  # default max m/s
-        self.create_subscription(Twist,  '/cmd_vel_nav',    self.vel_callback,   10)
-        self.create_subscription(Twist,  '/cmd_vel_teleop', self.vel_callback,   10)
-        self.create_subscription(Float32, '/speed_limit',   self.limit_callback, 10)
-        self.pub = self.create_publisher(Twist, '/cmd_vel', 10)
-        self.get_logger().info("CmdVel Filter Node started. Forwarding /cmd_vel_nav & /cmd_vel_teleop -> /cmd_vel with speed limit.")
+        self.speed_limit  = 1.5    # m/s cap (lowered by ontology via /speed_limit)
+        self.veto_active  = False  # ontology hard-stop flag
+        self.estop_active = False  # LiDAR emergency stop flag
 
-    def limit_callback(self, msg):
+        # ── Inputs ──────────────────────────────────────────────────────
+        # Nav2 output (Twist)
+        self.create_subscription(Twist,        '/cmd_vel_nav',    self.twist_cb,         10)
+        # teleop_keyboard in ROS 2 Jazzy (TwistStamped)
+        self.create_subscription(TwistStamped, '/cmd_vel_teleop', self.twist_stamped_cb, 10)
+        # Ontology speed cap
+        self.create_subscription(Float32,      '/speed_limit',    self.limit_cb,         10)
+        # Ontology hard-stop veto
+        self.create_subscription(Bool,         '/ontology_veto',  self.veto_cb,          10)
+        # LiDAR for independent emergency stop
+        self.create_subscription(LaserScan,    '/scan',           self.scan_cb,          10)
+
+        # ── Output ──────────────────────────────────────────────────────
+        self.pub = self.create_publisher(Twist, '/cmd_vel', 10)
+
+        self.get_logger().info(
+            "CmdVel Filter started:\n"
+            "  /cmd_vel_nav (Twist) + /cmd_vel_teleop (TwistStamped)\n"
+            "  → speed limit via /speed_limit\n"
+            "  → hard stop via /ontology_veto\n"
+            "  → LiDAR E-stop < 0.35 m\n"
+            "  → /cmd_vel → Gazebo"
+        )
+
+    # ── Speed limit ────────────────────────────────────────────────────
+    def limit_cb(self, msg: Float32):
         if msg.data != self.speed_limit:
             self.speed_limit = msg.data
-            self.get_logger().info(f"Speed limit updated to {self.speed_limit} m/s")
+            self.get_logger().info(f"[Filter] Speed limit → {self.speed_limit:.2f} m/s")
 
-    def vel_callback(self, msg):
-        # Clamp linear.x to the current speed limit
+    # ── Ontology veto ──────────────────────────────────────────────────
+    def veto_cb(self, msg: Bool):
+        if msg.data != self.veto_active:
+            self.veto_active = msg.data
+            if self.veto_active:
+                self.get_logger().warn("[Filter] ONTOLOGY VETO active — all motion BLOCKED")
+                self._publish_stop()
+            else:
+                self.get_logger().info("[Filter] Ontology veto cleared — motion allowed")
+
+    # ── LiDAR E-stop ──────────────────────────────────────────────────
+    def scan_cb(self, msg: LaserScan):
+        if not msg.ranges:
+            return
+        n = len(msg.ranges)
+        # Front arc: indices 0..29 and (n-30)..n-1
+        front = list(range(0, min(30, n))) + list(range(max(0, n - 30), n))
+        too_close = any(
+            msg.range_min < msg.ranges[i] < ESTOP_DIST
+            for i in front
+            if i < len(msg.ranges)
+        )
+        if too_close and not self.estop_active:
+            self.estop_active = True
+            self.get_logger().warn(
+                f"[Filter] LiDAR E-STOP: obstacle < {ESTOP_DIST} m — blocking forward motion"
+            )
+            self._publish_stop()
+        elif not too_close and self.estop_active:
+            self.estop_active = False
+            self.get_logger().info("[Filter] LiDAR E-stop cleared — path is open")
+
+    # ── Velocity callbacks ─────────────────────────────────────────────
+    def twist_stamped_cb(self, msg: TwistStamped):
+        self._apply_and_publish(msg.twist)
+
+    def twist_cb(self, msg: Twist):
+        self._apply_and_publish(msg)
+
+    # ── Core logic ─────────────────────────────────────────────────────
+    def _apply_and_publish(self, twist: Twist):
+        # Hard stop: ontology veto OR LiDAR emergency
+        if self.veto_active or self.estop_active:
+            # Still allow backward motion so the robot can escape
+            if twist.linear.x > 0:
+                self._publish_stop()
+                return
+
         limited = Twist()
-        speed = msg.linear.x
+        speed = twist.linear.x
         if abs(speed) > self.speed_limit:
             speed = math.copysign(self.speed_limit, speed)
-        limited.linear.x = speed
-        limited.angular.z = msg.angular.z   # angular unchanged
+        limited.linear.x  = speed
+        limited.angular.z = twist.angular.z
         self.pub.publish(limited)
+
+    def _publish_stop(self):
+        self.pub.publish(Twist())  # all zeros
+
 
 def main(args=None):
     rclpy.init(args=args)
@@ -40,6 +135,7 @@ def main(args=None):
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
+
 
 if __name__ == '__main__':
     main()

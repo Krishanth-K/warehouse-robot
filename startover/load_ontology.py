@@ -3,14 +3,18 @@ import os
 
 # Hardcoded path to owlready2 to avoid import errors in ROS
 sys.path.append("/home/krish/.pyenv/versions/webots-venv/lib/python3.11/site-packages")
+import owlready2
 from owlready2 import *
-from ament_index_python.packages import get_package_share_directory
+try:
+    from ament_index_python.packages import get_package_share_directory
+except ImportError:
+    get_package_share_directory = None
 
 def load_ewhr_world():
     # 1. Find ontology directory
     pkg_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     onto_dir = os.path.join(pkg_dir, 'ontology')
-    if not os.path.exists(onto_dir):
+    if not os.path.exists(onto_dir) and get_package_share_directory:
         try:
             onto_dir = os.path.join(get_package_share_directory('startover'), 'ontology')
         except Exception:

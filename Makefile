@@ -48,4 +48,4 @@ log-ontology:
 	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && ros2 run startover ontology_logging_node"
 
 teleop:
-	bash -c "export TURTLEBOT3_MODEL=burger && source /opt/ros/jazzy/setup.bash && ros2 run turtlebot3_teleop teleop_keyboard"
+	bash -c "export TURTLEBOT3_MODEL=burger && source /opt/ros/jazzy/setup.bash && ros2 run turtlebot3_teleop teleop_keyboard --ros-args -r /cmd_vel:=/cmd_vel_teleop"

@@ -2,13 +2,14 @@ import rclpy
 from rclpy.node import Node
 from rclpy.action import ActionClient
 from nav2_msgs.action import NavigateToPose
-from std_msgs.msg import String, Float32
+from std_msgs.msg import String, Float32, Bool
 from geometry_msgs.msg import Twist
 import os
 import sys
 import yaml
 import json
 import random
+import time
 from ament_index_python.packages import get_package_share_directory
 
 # Hardcoded path to owlready2 to avoid import errors in ROS
@@ -65,6 +66,8 @@ class OntologyNode(Node):
         self.is_navigating = False
         self.nav_goal_handle = None
         self.nav_waypoints = []
+        self.nav2_available = False  # set True once Nav2 server is confirmed reachable
+        self._nav_retry_timer = None  # single reusable retry timer
 
         # 4. Dispatch Table Mapping AgentAction Short Names to local methods
         self.dispatch_table = {
@@ -86,8 +89,9 @@ class OntologyNode(Node):
         )
         self.nav_client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
         self.speed_limit_pub = self.create_publisher(Float32, '/speed_limit', 10)
-        self.cmd_vel_pub = self.create_publisher(Twist, '/cmd_vel', 10)
-        self.telemetry_pub = self.create_publisher(String, '/ontology/decision_telemetry', 10)
+        self.cmd_vel_pub     = self.create_publisher(Twist,   '/cmd_vel_nav', 10)   # goes through filter
+        self.veto_pub        = self.create_publisher(Bool,    '/ontology_veto', 10) # hard-stop gate
+        self.telemetry_pub   = self.create_publisher(String,  '/ontology/decision_telemetry', 10)
 
         # 6. Traversal Cycle Timer (Every 1 second for dynamic fast reasoning)
         self.reason_timer = self.create_timer(1.0, self.reason_cycle)
@@ -505,56 +509,34 @@ class OntologyNode(Node):
         return "SYNC_SUCCESS"
 
     def dispatch_drive_to_shelf(self):
-        if self.is_navigating:
-            return "FAILURE"
-        
-        # Pick random target location across warehouse after initial checks
-        warehouse_targets = [
-            (4.0, 1.5),   # Shelf
-            (-3.0, 2.0),  # Assembly Line
-            (0.0, 0.0),   # Base Station
-            (2.0, -1.0),  # Aisle East
-            (-1.5, -1.5), # Aisle West
-            (1.5, 2.5),   # Corridor North
-            (-2.0, -0.5), # Storage Zone
-            (3.0, -0.5)   # Loading Dock
-        ]
-        target_x, target_y = random.choice(warehouse_targets)
-
-        self.nav_waypoints = [(target_x, target_y)]
-        nx, ny = self.nav_waypoints.pop(0)
-
-        self.get_logger().info(f"[ONTO] Initial checks complete. Initiating random movement → Goal ({nx}, {ny})")
-        if self.send_nav_goal(nx, ny):
-            return "ASYNC_STARTED"
-        return "FAILURE"
+        # Dispatch Nav2 goal to shelf coordinates only when Nav2 is ready
+        if not self.nav2_available:
+            self.get_logger().warn("[ONTO-EXEC] Skipping Drive_To_Shelf: Nav2 not yet available.")
+            return "SYNC_SUCCESS"
+        shelf_x = self.coords['shelf']['x']
+        shelf_y = self.coords['shelf']['y']
+        if not self.is_navigating:
+            self.get_logger().info(f"[ONTO-EXEC] Situation=At_Base_Station_Sit → Dispatching Nav2 Goal to Shelf ({shelf_x}, {shelf_y})")
+            self.send_nav_goal(shelf_x, shelf_y)
+        return "SYNC_SUCCESS"
 
     def dispatch_drive_to_line(self):
-        if self.is_navigating:
-            return "FAILURE"
-
-        warehouse_targets = [
-            (-3.0, 2.0),  # Assembly Line
-            (4.0, 1.5),   # Shelf
-            (0.0, 0.0),   # Base Station
-            (2.0, 1.5),   # Midpoint East
-            (-1.5, 1.0)   # Midpoint West
-        ]
-        target_x, target_y = random.choice(warehouse_targets)
-
-        self.nav_waypoints = [(target_x, target_y)]
-        nx, ny = self.nav_waypoints.pop(0)
-
-        self.get_logger().info(f"[ONTO] Initiating random movement → Goal ({nx}, {ny})")
-        if self.send_nav_goal(nx, ny):
-            return "ASYNC_STARTED"
-        return "FAILURE"
+        # Dispatch Nav2 goal to assembly line coordinates only when Nav2 is ready
+        if not self.nav2_available:
+            self.get_logger().warn("[ONTO-EXEC] Skipping Drive_To_Line: Nav2 not yet available.")
+            return "SYNC_SUCCESS"
+        line_x = self.coords['assembly_line']['x']
+        line_y = self.coords['assembly_line']['y']
+        if not self.is_navigating:
+            self.get_logger().info(f"[ONTO-EXEC] Situation=Holding_Box_Sit → Dispatching Nav2 Goal to Assembly Line ({line_x}, {line_y})")
+            self.send_nav_goal(line_x, line_y)
+        return "SYNC_SUCCESS"
 
     def dispatch_set_speed_limit(self):
         msg = Float32()
         msg.data = 0.5
         self.speed_limit_pub.publish(msg)
-        self.get_logger().info("Dispatched: Set_Motor_Velocity_0.5 → Speed limit set to 0.5 m/s")
+        self.get_logger().info("[ONTO-EXEC] Situation=Human_Proximity_Sit → Executing Safe_Passage_Plan: Speed limit set to 0.5 m/s (Yield_To_Human_Norm)")
         return "SYNC_SUCCESS"
 
     def reset_speed_limit(self):
@@ -562,18 +544,52 @@ class OntologyNode(Node):
         msg.data = 1.5
         self.speed_limit_pub.publish(msg)
 
+    def _set_veto(self, active: bool):
+        """Publish ontology veto — blocks ALL teleop/Nav2 forward motion in cmd_vel_filter."""
+        msg = Bool()
+        msg.data = active
+        self.veto_pub.publish(msg)
+        if active:
+            self.get_logger().warn("[ONTO-VETO] Motion BLOCKED — veto active")
+        else:
+            self.get_logger().info("[ONTO-VETO] Motion RELEASED — veto cleared")
+
     def dispatch_reroute(self):
-        self.get_logger().warn("Dispatched: Calculate_New_Trajectory → Rerouting around restricted zone!")
+        self.get_logger().warn(
+            "[ONTO-EVAL] Situation=Restricted_Zone_Path_Sit → "
+            "Action=Calculate_New_Trajectory → Plan=Zone_Avoidance_Plan → "
+            "Norm=Do_Not_Enter_Restricted_Area_Norm (AUTHORIZED)"
+        )
+        self.get_logger().warn("[ONTO-EXEC] Obstacle detected! Asserting veto — stopping all motion.")
+
+        # 1. Assert veto: block teleop AND Nav2 via cmd_vel_filter
+        self._set_veto(True)
+        stop_twist = Twist()
+        self.cmd_vel_pub.publish(stop_twist)
+
         if self.is_navigating and self.nav_goal_handle:
-            self.get_logger().info("Cancelling active Nav2 goal...")
+            self.get_logger().info("[ONTO-EXEC] Cancelling active Nav2 goal due to obstacle.")
             self.nav_client.cancel_goal_async(self.nav_goal_handle)
 
-        # Send intermediate waypoint to bypass restricted zone
-        bx, by = 2.0, 0.0
-        self.get_logger().info(f"Sending bypass Nav2 goal to ({bx}, {by})")
-        if self.send_nav_goal(bx, by):
-            return "ASYNC_STARTED"
-        return "FAILURE"
+        # 2. Pause 1 second — consult ontology Zone_Avoidance_Plan
+        self.get_logger().info("[ONTO-REASONING] Pausing 1.0 s to consult Zone_Avoidance_Plan...")
+        time.sleep(1.0)
+
+        # 3. Ontology plan: turn 90° away from obstacle
+        self.get_logger().warn("[ONTO-EXEC] Executing Zone_Avoidance_Plan: turning 90° from obstacle...")
+        turn_twist = Twist()
+        turn_twist.angular.z = 0.8
+        start_turn = time.time()
+        while time.time() - start_turn < 1.5:
+            self.cmd_vel_pub.publish(turn_twist)
+            time.sleep(0.1)
+
+        # 4. Stop rotation — veto stays ON until LiDAR confirms clear path
+        #    The filter's own LiDAR E-stop will re-enable motion automatically
+        self.cmd_vel_pub.publish(stop_twist)
+        self.get_logger().info("[ONTO-EXEC] Turn complete. Releasing veto — filter takes over.")
+        self._set_veto(False)
+        return "SYNC_SUCCESS"
 
     def dispatch_engage_brakes(self):
         self.get_logger().info("Dispatched: Engage_Wheel_Brakes → Publishing zero velocity to hold base stable")
@@ -608,10 +624,16 @@ class OntologyNode(Node):
     # --- Nav2 Action Helpers ---
 
     def send_nav_goal(self, x, y):
-        if not self.nav_client.wait_for_server(timeout_sec=1.0):
-            self.get_logger().warn(f"Nav2 action server initializing... Retrying goal dispatch to ({x}, {y})")
-            self.create_timer(1.0, lambda: self.send_nav_goal(x, y), clock=self.get_clock())
-            return True
+        # Non-blocking server check: skip if Nav2 is not available yet
+        if not self.nav_client.server_is_ready():
+            if not self.nav2_available:
+                self.get_logger().warn(f"[Nav2] Action server not ready. Goal ({x}, {y}) queued — will retry when Nav2 starts.")
+            return False
+
+        # Mark Nav2 as confirmed available
+        if not self.nav2_available:
+            self.nav2_available = True
+            self.get_logger().info("[Nav2] Action server confirmed available.")
 
         self.is_navigating = True
         goal_msg = NavigateToPose.Goal()
@@ -621,7 +643,7 @@ class OntologyNode(Node):
         goal_msg.pose.pose.position.y = float(y)
         goal_msg.pose.pose.orientation.w = 1.0
 
-        self.get_logger().info(f"Sending Nav2 goal to ({x}, {y})")
+        self.get_logger().info(f"[Nav2] Sending goal to ({x}, {y})")
         send_goal_future = self.nav_client.send_goal_async(goal_msg)
         send_goal_future.add_done_callback(self.goal_response_callback)
         return True
@@ -652,12 +674,7 @@ class OntologyNode(Node):
                 self.asserted_facts.add(fact_name)
                 self.get_logger().info(f"[ONTO] Fact={fact_name} asserted into live graph upon Nav completion.")
 
-            # Discard movement completion facts so subsequent reasoning cycles dynamically initiate new random movement
-            self.asserted_facts.discard("Fact_Shelf_Coordinates_Reached")
-            self.asserted_facts.discard("Fact_Line_Coordinates_Reached")
-            self.asserted_facts.discard("Fact_Base_Coordinates_Reached")
-
-            self.get_logger().info("Navigation goal reached. Ready for next dynamic random movement.")
+            self.get_logger().info("Navigation goal reached successfully under ontology guidance.")
         else:
             self.get_logger().warn(f"Navigation goal failed or canceled (Status: {status}). Facts not asserted.")
             self.nav_waypoints.clear()

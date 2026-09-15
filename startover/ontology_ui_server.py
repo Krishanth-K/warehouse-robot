@@ -34,6 +34,97 @@ except ImportError:
 HTTP_PORT = 8080
 WS_PORT = 8081
 
+def build_dynamic_ontology_graph():
+    try:
+        from startover.load_ontology import load_ewhr_world
+        world = load_ewhr_world()
+
+        ewhr_ns = world.get_ontology("file://ewhr#")
+        nep_ns = world.get_ontology("file://nep#")
+
+        nodes = []
+        edges = []
+        node_ids = set()
+
+        def add_node(ind, category):
+            if not hasattr(ind, 'name') or ind.name in node_ids:
+                return
+            node_ids.add(ind.name)
+            nodes.append({
+                "id": ind.name,
+                "label": ind.name,
+                "category": category
+            })
+
+        # 1. Situations
+        for s in world.search(type=ewhr_ns.Situation):
+            add_node(s, "sit")
+
+        # 2. AgentActions
+        for a in world.search(type=ewhr_ns.AgentAction):
+            add_node(a, "act")
+            preconditions = getattr(a, "has_precondition", [])
+            if not isinstance(preconditions, list):
+                preconditions = [preconditions]
+            for p in preconditions:
+                if hasattr(p, 'name'):
+                    add_node(p, "sit")
+                    edges.append({
+                        "source": p.name,
+                        "target": a.name,
+                        "label": "has_precondition⁻¹"
+                    })
+
+        # 3. PlanActions
+        for pa in world.search(type=ewhr_ns.PlanAction):
+            add_node(pa, "planact")
+            impls = getattr(pa, "is_implemented_by", [])
+            if not isinstance(impls, list):
+                impls = [impls]
+            for i in impls:
+                if hasattr(i, 'name'):
+                    add_node(i, "act")
+                    edges.append({
+                        "source": i.name,
+                        "target": pa.name,
+                        "label": "is_implemented_by⁻¹"
+                    })
+
+        # 4. AgentPlans
+        for pl in world.search(type=ewhr_ns.AgentPlan):
+            add_node(pl, "plan")
+            contains = getattr(pl, "contains", [])
+            if not isinstance(contains, list):
+                contains = [contains]
+            for c in contains:
+                if hasattr(c, 'name'):
+                    add_node(c, "planact")
+                    edges.append({
+                        "source": c.name,
+                        "target": pl.name,
+                        "label": "contains⁻¹"
+                    })
+            satisfies = getattr(pl, "satisfies", [])
+            if not isinstance(satisfies, list):
+                satisfies = [satisfies]
+            for n in satisfies:
+                if hasattr(n, 'name'):
+                    add_node(n, "norm")
+                    edges.append({
+                        "source": pl.name,
+                        "target": n.name,
+                        "label": "satisfies"
+                    })
+
+        # 5. Norms
+        for n in world.search(type=ewhr_ns.Norm) + world.search(type=nep_ns.Norm):
+            add_node(n, "norm")
+
+        return {"nodes": nodes, "edges": edges}
+    except Exception as e:
+        print(f"[ontology_ui_server] Error loading dynamic graph: {e}")
+        return {"nodes": [], "edges": []}
+
 class StateBuffer:
     def __init__(self):
         self.lock = threading.Lock()
@@ -42,6 +133,7 @@ class StateBuffer:
         self.speed_limit = 1.5
         self.odom = {"x": 0.0, "y": 0.0, "yaw": 0.0, "linear_speed": 0.0, "angular_speed": 0.0}
         self.cmd_vel = {"linear_x": 0.0, "angular_z": 0.0}
+        self.ontology_graph = build_dynamic_ontology_graph()
         self.connected_clients = set()
 
     def get_full_state(self):
@@ -52,7 +144,8 @@ class StateBuffer:
                 "active_situation": self.active_situation,
                 "speed_limit": self.speed_limit,
                 "odom": self.odom,
-                "cmd_vel": self.cmd_vel
+                "cmd_vel": self.cmd_vel,
+                "ontology_graph": self.ontology_graph
             }
 
 STATE = StateBuffer()
@@ -135,10 +228,18 @@ class OntologyUIServer(Node):
         self.teleop_pub = self.create_publisher(Twist, '/cmd_vel_teleop', 10)
 
         # Determine web_ui root folder
-        pkg_dir = os.path.dirname(os.path.abspath(__file__))
-        self.web_dir = os.path.join(pkg_dir, 'web_ui')
-        if not os.path.exists(self.web_dir):
-            self.web_dir = os.path.join(os.path.dirname(pkg_dir), 'share', 'startover', 'web_ui')
+        try:
+            from ament_index_python.packages import get_package_share_directory
+            self.web_dir = os.path.join(get_package_share_directory('startover'), 'web_ui')
+        except Exception:
+            self.web_dir = ""
+
+        if not self.web_dir or not os.path.exists(self.web_dir):
+            pkg_dir = os.path.dirname(os.path.abspath(__file__))
+            self.web_dir = os.path.join(pkg_dir, 'web_ui')
+            if not os.path.exists(self.web_dir):
+                workspace_dir = os.path.dirname(os.path.dirname(os.path.dirname(pkg_dir)))
+                self.web_dir = os.path.join(workspace_dir, 'startover', 'web_ui')
 
         self.loop = None
         self.get_logger().info(f"[UI Server] Serving Static UI from: {self.web_dir}")
