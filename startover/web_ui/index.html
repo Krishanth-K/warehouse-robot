@@ -73,17 +73,75 @@
         <section class="panel graph-panel">
           <div class="panel-header">
             <h2><span class="panel-icon">🕸️</span> OWL Graph ABox Traversal</h2>
-            <div class="graph-legend">
-              <span class="badge badge-sit">Situation</span> → 
-              <span class="badge badge-act">AgentAction</span> → 
-              <span class="badge badge-planact">PlanAction</span> → 
-              <span class="badge badge-plan">AgentPlan</span> → 
-              <span class="badge badge-norm">Norm</span>
+            
+            <div class="graph-toolbar">
+              <div class="layout-selector">
+                <label>Layout:</label>
+                <button class="btn-layout active" data-layout="breadthfirst">Tree</button>
+                <button class="btn-layout" data-layout="concentric">Concentric</button>
+                <button class="btn-layout" data-layout="grid">Grid</button>
+              </div>
+              
+              <div class="graph-legend">
+                <span class="badge badge-sit">Situation</span> → 
+                <span class="badge badge-act">AgentAction</span> → 
+                <span class="badge badge-planact">PlanAction</span> → 
+                <span class="badge badge-plan">AgentPlan</span> → 
+                <span class="badge badge-norm">Norm</span>
+              </div>
             </div>
           </div>
+
+          <!-- Live Status Bar -->
+          <div class="live-status-bar">
+            <div class="status-indicator-item" id="vetoIndicator">
+              <span class="status-badge badge-clear" id="vetoBadge">SAFETY OK</span>
+              <span class="status-label" id="vetoText">Motion Unrestricted</span>
+            </div>
+            <div class="status-indicator-item">
+              <span class="status-label">Speed Limit:</span>
+              <span class="status-val" id="speedLimitVal">1.5 m/s</span>
+            </div>
+            <div class="status-indicator-item">
+              <span class="status-label">Active Situation:</span>
+              <span class="status-val highlight" id="activeSitVal">None</span>
+            </div>
+          </div>
+
           <div class="cy-container-wrapper">
             <div id="cy"></div>
+
+            <!-- Node Inspector Panel -->
+            <div id="nodeInspector" class="node-inspector collapsed">
+              <div class="inspector-header">
+                <h3 id="inspectorTitle">Node Details</h3>
+                <button id="closeInspectorBtn" class="btn-close">&times;</button>
+              </div>
+              <div class="inspector-body">
+                <div class="inspector-row">
+                  <span class="inspector-label">Type:</span>
+                  <span id="inspectorType" class="inspector-value badge">—</span>
+                </div>
+                <div class="inspector-row">
+                  <span class="inspector-label">Pipeline Stage:</span>
+                  <span id="inspectorStage" class="inspector-value">—</span>
+                </div>
+                <div class="inspector-row">
+                  <span class="inspector-label">Current Status:</span>
+                  <span id="inspectorStatus" class="inspector-value badge badge-inactive">Inactive</span>
+                </div>
+                <div class="inspector-row full">
+                  <span class="inspector-label">Description & Role:</span>
+                  <p id="inspectorDesc" class="inspector-text">Click on any node in the graph to inspect its ontology properties and relationships.</p>
+                </div>
+                <div class="inspector-row full">
+                  <span class="inspector-label">Connected Edges:</span>
+                  <div id="inspectorEdges" class="inspector-chips">—</div>
+                </div>
+              </div>
+            </div>
           </div>
+
           <div class="graph-status-footer">
             <span class="label">Active Pipeline Stage:</span>
             <span class="value" id="pipelineStage">Stage 1 — Resolving Situation...</span>

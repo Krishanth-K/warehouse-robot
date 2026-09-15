@@ -21,7 +21,7 @@ import socketserver
 
 import rclpy
 from rclpy.node import Node
-from std_msgs.msg import String, Float32
+from std_msgs.msg import String, Float32, Bool
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 
@@ -131,6 +131,7 @@ class StateBuffer:
         self.telemetry = {}
         self.active_situation = "None"
         self.speed_limit = 1.5
+        self.ontology_veto = False
         self.odom = {"x": 0.0, "y": 0.0, "yaw": 0.0, "linear_speed": 0.0, "angular_speed": 0.0}
         self.cmd_vel = {"linear_x": 0.0, "angular_z": 0.0}
         self.ontology_graph = build_dynamic_ontology_graph()
@@ -143,6 +144,7 @@ class StateBuffer:
                 "telemetry": self.telemetry,
                 "active_situation": self.active_situation,
                 "speed_limit": self.speed_limit,
+                "ontology_veto": self.ontology_veto,
                 "odom": self.odom,
                 "cmd_vel": self.cmd_vel,
                 "ontology_graph": self.ontology_graph
@@ -222,6 +224,9 @@ class OntologyUIServer(Node):
         self.speed_limit_sub = self.create_subscription(
             Float32, '/speed_limit', self.speed_limit_cb, 10
         )
+        self.veto_sub = self.create_subscription(
+            Bool, '/ontology_veto', self.veto_cb, 10
+        )
 
         # Publishers
         self.situation_pub = self.create_publisher(String, '/active_situation', 10)
@@ -269,6 +274,11 @@ class OntologyUIServer(Node):
     def speed_limit_cb(self, msg):
         with STATE.lock:
             STATE.speed_limit = float(msg.data)
+        self.broadcast_state()
+
+    def veto_cb(self, msg):
+        with STATE.lock:
+            STATE.ontology_veto = bool(msg.data)
         self.broadcast_state()
 
     def cmd_vel_cb(self, msg):

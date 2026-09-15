@@ -33,6 +33,21 @@ const chainPAct = document.getElementById('chainPAct');
 const chainPlan = document.getElementById('chainPlan');
 const chainNorm = document.getElementById('chainNorm');
 
+// Status Bar & Inspector DOM references
+const vetoBadge = document.getElementById('vetoBadge');
+const vetoText = document.getElementById('vetoText');
+const speedLimitVal = document.getElementById('speedLimitVal');
+const activeSitVal = document.getElementById('activeSitVal');
+
+const nodeInspector = document.getElementById('nodeInspector');
+const inspectorTitle = document.getElementById('inspectorTitle');
+const inspectorType = document.getElementById('inspectorType');
+const inspectorStage = document.getElementById('inspectorStage');
+const inspectorStatus = document.getElementById('inspectorStatus');
+const inspectorDesc = document.getElementById('inspectorDesc');
+const inspectorEdges = document.getElementById('inspectorEdges');
+const closeInspectorBtn = document.getElementById('closeInspectorBtn');
+
 // ── Navbar Tab Routing ─────────────────────────────────────────────────────
 function initNavbar() {
   const tabs = document.querySelectorAll('.nav-tab');
@@ -102,6 +117,27 @@ function updateDashboard(state) {
       loadDynamicOntologyGraph(state.ontology_graph);
       populateDynamicSituations(state.ontology_graph);
     }
+  }
+
+  // Live Status Bar Indicators
+  if (state.ontology_veto !== undefined) {
+    if (state.ontology_veto) {
+      vetoBadge.textContent = 'VETO ACTIVE';
+      vetoBadge.className = 'status-badge badge-veto';
+      vetoText.textContent = 'Forward Motion BLOCKED';
+    } else {
+      vetoBadge.textContent = 'SAFETY OK';
+      vetoBadge.className = 'status-badge badge-clear';
+      vetoText.textContent = 'Motion Unrestricted';
+    }
+  }
+
+  if (state.speed_limit !== undefined && speedLimitVal) {
+    speedLimitVal.textContent = `${state.speed_limit} m/s`;
+  }
+
+  if (state.active_situation !== undefined && activeSitVal) {
+    activeSitVal.textContent = state.active_situation;
   }
 
   if (state.telemetry) {
@@ -352,6 +388,98 @@ function initOntologyGraph() {
       spacingFactor: 1.3
     }
   });
+
+  // Tap listener to show Node Inspector
+  cy.on('tap', 'node', function(evt) {
+    const node = evt.target;
+    showNodeInspector(node);
+  });
+
+  cy.on('tap', function(evt) {
+    if (evt.target === cy) {
+      hideNodeInspector();
+    }
+  });
+}
+
+function showNodeInspector(node) {
+  if (!nodeInspector) return;
+  const data = node.data();
+  const classes = node.classes() || [];
+
+  let categoryName = 'Individual';
+  let stageName = 'Stage 1 — Perception';
+  let badgeClass = 'badge-sit';
+
+  if (classes.includes('sit')) {
+    categoryName = 'Situation';
+    stageName = 'Stage 1 — Perception / Entry Point';
+    badgeClass = 'badge-sit';
+  } else if (classes.includes('act')) {
+    categoryName = 'AgentAction';
+    stageName = 'Stage 2 — Concrete Motor Action';
+    badgeClass = 'badge-act';
+  } else if (classes.includes('planact')) {
+    categoryName = 'PlanAction';
+    stageName = 'Stage 3 — Abstract Task Step';
+    badgeClass = 'badge-planact';
+  } else if (classes.includes('plan')) {
+    categoryName = 'AgentPlan';
+    stageName = 'Stage 4 — Mission Strategy';
+    badgeClass = 'badge-plan';
+  } else if (classes.includes('norm')) {
+    categoryName = 'Deontic Norm';
+    stageName = 'Stage 5 — Ethical Authorization';
+    badgeClass = 'badge-norm';
+  }
+
+  const isActive = node.hasClass('active');
+  const connectedEdges = node.connectedEdges();
+
+  inspectorTitle.textContent = data.label || data.id;
+  inspectorType.textContent = categoryName;
+  inspectorType.className = `inspector-value badge ${badgeClass}`;
+  inspectorStage.textContent = stageName;
+
+  inspectorStatus.textContent = isActive ? 'ACTIVE' : 'Inactive';
+  inspectorStatus.className = `inspector-value badge ${isActive ? 'badge-success' : 'badge-inactive'}`;
+
+  inspectorDesc.textContent = getOntologyNodeDescription(data.id, categoryName);
+
+  if (connectedEdges.length > 0) {
+    inspectorEdges.innerHTML = connectedEdges.map(e => {
+      const targetLabel = e.target().data('label');
+      const edgeLabel = e.data('label') || 'relates';
+      return `<span class="chip">${edgeLabel} → ${targetLabel}</span>`;
+    }).join('');
+  } else {
+    inspectorEdges.innerHTML = '<span class="chip chip-empty">No connected relations</span>';
+  }
+
+  nodeInspector.classList.remove('collapsed');
+}
+
+function hideNodeInspector() {
+  if (nodeInspector) {
+    nodeInspector.classList.add('collapsed');
+  }
+}
+
+function getOntologyNodeDescription(nodeId, category) {
+  const descriptions = {
+    'Authorization_Required_Sit': 'Triggered on startup when robot identity requires server handshake.',
+    'System_Startup_Sit': 'Triggered when ROS 2 nodes initialize and perform health diagnostics.',
+    'At_Base_Station_Sit': 'Robot is stationed at charging/home base awaiting mission dispatch.',
+    'Human_Proximity_Sit': 'Triggered when a human worker is detected within 2.5 meters safety radius.',
+    'Restricted_Zone_Path_Sit': 'Triggered when an obstacle or restricted zone lies directly on robot trajectory.',
+    'Holding_Box_Sit': 'Robot has picked up payload box and is transporting it.',
+    'Mission_Complete_Sit': 'Robot has arrived at destination and task is completed.',
+    'Calculate_New_Trajectory': 'Computes an alternative detour path avoiding blocked grid cells.',
+    'Set_Motor_Velocity_0.5': 'Clamps maximum robot speed to 0.3-0.5 m/s near humans.',
+    'Yield_To_Human_Norm': 'Deontic Norm: Robot MUST yield right of way and slow down near human operators.',
+    'Do_Not_Enter_Restricted_Area_Norm': 'Deontic Norm: Robot MUST NOT cross into restricted or blocked zones.'
+  };
+  return descriptions[nodeId] || `${category} OWL individual: ${nodeId}. Evaluated during bottom-up ABox reasoning cycle.`;
 }
 
 let lastLoggedNarrative = "";
@@ -453,5 +581,27 @@ document.addEventListener('DOMContentLoaded', () => {
   initNavbar();
   initOntologyGraph();
   connectWebSocket();
+
+  if (closeInspectorBtn) {
+    closeInspectorBtn.addEventListener('click', hideNodeInspector);
+  }
+
+  document.querySelectorAll('.btn-layout').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const layoutName = btn.getAttribute('data-layout');
+      document.querySelectorAll('.btn-layout').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+
+      if (cy) {
+        let layoutOpts = { name: layoutName, directed: true, padding: 25 };
+        if (layoutName === 'breadthfirst') {
+          layoutOpts.spacingFactor = 1.3;
+        } else if (layoutName === 'concentric') {
+          layoutOpts.spacingFactor = 1.1;
+        }
+        cy.layout(layoutOpts).run();
+      }
+    });
+  });
 });
 
