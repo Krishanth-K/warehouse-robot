@@ -43,7 +43,8 @@ setup(
             'situation_node = startover.situation_node:main',
             'cmd_vel_filter_node = startover.cmd_vel_filter_node:main',
             'ontology_logging_node = startover.ontology_logging_node:main',
-            'ontology_ui_server = startover.ontology_ui_server:main'
+            'ontology_ui_server = startover.ontology_ui_server:main',
+            'human_detector_node = startover.human_detector_node:main',
         ],
     },
 )

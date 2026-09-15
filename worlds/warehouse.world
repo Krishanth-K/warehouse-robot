@@ -109,6 +109,96 @@
             </link>
         </model>
 
+        <!-- =====================================================
+             HUMAN WORKERS — static cylinder stand-ins
+             Positions match robot_coords.yaml human entries
+             LiDAR-visible: collision radius 0.25m, height 1.8m
+             ===================================================== -->
+
+        <!-- Worker A — near restricted zone (2.0, 3.0) -->
+        <model name="human_worker_A">
+            <static>true</static>
+            <pose>2.0 3.0 0.9 0 0 0</pose>
+            <link name="body">
+                <collision name="collision">
+                    <geometry>
+                        <cylinder>
+                            <radius>0.25</radius>
+                            <length>1.8</length>
+                        </cylinder>
+                    </geometry>
+                </collision>
+                <visual name="visual">
+                    <geometry>
+                        <cylinder>
+                            <radius>0.25</radius>
+                            <length>1.8</length>
+                        </cylinder>
+                    </geometry>
+                    <material>
+                        <ambient>0.2 0.5 1.0 1</ambient>
+                        <diffuse>0.2 0.5 1.0 1</diffuse>
+                    </material>
+                </visual>
+            </link>
+        </model>
+
+        <!-- Worker B — mid-floor near robot path (-1.5, 1.5) -->
+        <model name="human_worker_B">
+            <static>true</static>
+            <pose>-1.5 1.5 0.9 0 0 0</pose>
+            <link name="body">
+                <collision name="collision">
+                    <geometry>
+                        <cylinder>
+                            <radius>0.25</radius>
+                            <length>1.8</length>
+                        </cylinder>
+                    </geometry>
+                </collision>
+                <visual name="visual">
+                    <geometry>
+                        <cylinder>
+                            <radius>0.25</radius>
+                            <length>1.8</length>
+                        </cylinder>
+                    </geometry>
+                    <material>
+                        <ambient>1.0 0.6 0.1 1</ambient>
+                        <diffuse>1.0 0.6 0.1 1</diffuse>
+                    </material>
+                </visual>
+            </link>
+        </model>
+
+        <!-- Worker C — near shelf area (3.5, -1.0) -->
+        <model name="human_worker_C">
+            <static>true</static>
+            <pose>3.5 -1.0 0.9 0 0 0</pose>
+            <link name="body">
+                <collision name="collision">
+                    <geometry>
+                        <cylinder>
+                            <radius>0.25</radius>
+                            <length>1.8</length>
+                        </cylinder>
+                    </geometry>
+                </collision>
+                <visual name="visual">
+                    <geometry>
+                        <cylinder>
+                            <radius>0.25</radius>
+                            <length>1.8</length>
+                        </cylinder>
+                    </geometry>
+                    <material>
+                        <ambient>0.2 0.8 0.3 1</ambient>
+                        <diffuse>0.2 0.8 0.3 1</diffuse>
+                    </material>
+                </visual>
+            </link>
+        </model>
+
         <!-- Local Warehouse Model (wh1.glb) -->
         <include>
             <uri>model://warehouse</uri>

@@ -4,3 +4,16 @@ assembly_line:  { x: -3.0, y: 2.0 }
 restricted_zone:
   polygon: [[1.0,3.0],[3.0,3.0],[3.0,5.0],[1.0,5.0]]
 proximity_threshold_m: 1.0
+
+# Human workers — coordinates must match warehouse.world model poses
+humans:
+  - name: "Worker_A"
+    x: 2.0
+    y: 3.0
+  - name: "Worker_B"
+    x: -1.5
+    y: 1.5
+  - name: "Worker_C"
+    x: 3.5
+    y: -1.0
+human_proximity_threshold_m: 2.5

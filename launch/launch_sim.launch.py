@@ -31,6 +31,25 @@ def generate_launch_description():
         description='Full path to world model file to load'
     )
 
+    # Declare spawn pose launch arguments
+    declare_x_pose_cmd = DeclareLaunchArgument(
+        'x_pose', default_value='0.0',
+        description='Initial x position of robot spawn')
+    declare_y_pose_cmd = DeclareLaunchArgument(
+        'y_pose', default_value='0.0',
+        description='Initial y position of robot spawn')
+    declare_z_pose_cmd = DeclareLaunchArgument(
+        'z_pose', default_value='0.05',
+        description='Initial z position of robot spawn')
+    declare_yaw_pose_cmd = DeclareLaunchArgument(
+        'yaw_pose', default_value='0.0',
+        description='Initial yaw orientation of robot spawn')
+
+    x_pose = LaunchConfiguration('x_pose')
+    y_pose = LaunchConfiguration('y_pose')
+    z_pose = LaunchConfiguration('z_pose')
+    yaw_pose = LaunchConfiguration('yaw_pose')
+
     # Include Gazebo Sim
     world_file = LaunchConfiguration('world')
     gazebo_ros_gz_sim_path = get_package_share_directory('ros_gz_sim')
@@ -56,9 +75,10 @@ def generate_launch_description():
         arguments=[
             '-file', model_sdf_path,
             '-name', 'turtlebot3_burger',
-            '-x', '0.0',
-            '-y', '0.0',
-            '-z', '0.05'
+            '-x', x_pose,
+            '-y', y_pose,
+            '-z', z_pose,
+            '-Y', yaw_pose
         ],
         output='screen'
     )
@@ -102,34 +122,6 @@ def generate_launch_description():
         emulate_tty=True
     )
 
-    # Include SLAM (publishes /map topic and map→odom TF required by Nav2)
-    slam_launch = TimerAction(
-        period=7.0,
-        actions=[
-            IncludeLaunchDescription(
-                PythonLaunchDescriptionSource(
-                    os.path.join(pkg_share, 'launch', 'slam.launch.py')
-                ),
-                launch_arguments={'use_sim_time': 'true'}.items()
-            )
-        ]
-    )
-
-    # Include Navigation
-    navigation_launch = TimerAction(
-        period=10.0,
-        actions=[
-            IncludeLaunchDescription(
-                PythonLaunchDescriptionSource(
-                    os.path.join(pkg_share, 'launch', 'navigation.launch.py')
-                ),
-                launch_arguments={
-                    'use_sim_time': 'true',
-                }.items()
-            )
-        ]
-    )
-
     # Web UI Telemetry Dashboard Server
     ui_server = Node(
         package=package_name,
@@ -138,9 +130,21 @@ def generate_launch_description():
         emulate_tty=True
     )
 
+    # Human proximity detector (reads robot_coords.yaml humans list)
+    human_detector = Node(
+        package=package_name,
+        executable='human_detector_node',
+        output='screen',
+        emulate_tty=True
+    )
+
     return LaunchDescription([
         gz_resource_path,
         declare_world_cmd,
+        declare_x_pose_cmd,
+        declare_y_pose_cmd,
+        declare_z_pose_cmd,
+        declare_yaw_pose_cmd,
         gazebo,
         robot_state_publisher,
         spawn_turtlebot,
@@ -148,7 +152,6 @@ def generate_launch_description():
         rviz,
         ontology_launch,
         cmd_vel_filter,
-        slam_launch,
-        navigation_launch,
-        ui_server
+        ui_server,
+        human_detector,
     ])
