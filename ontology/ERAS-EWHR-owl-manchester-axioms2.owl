@@ -78,6 +78,22 @@ DataProperty: ewhr:name
 	      Domain: ewhr:AgentPlan
 	      Range:  xsd:string
 
+DataProperty: ewhr:detection_condition
+	      Domain: ewhr:Situation
+	      Range:  xsd:string
+
+DataProperty: ewhr:detection_source
+	      Domain: ewhr:Situation
+	      Range:  xsd:string
+
+DataProperty: ewhr:detection_expiry_s
+	      Domain: ewhr:Situation
+	      Range:  xsd:float
+
+ObjectProperty: ewhr:has_plan_goal
+		Domain:  ewhr:AgentPlan
+		Range:	 ewhr:Situation
+
 ObjectProperty: ewhr:has_action_goal
 		Domain:  ewhr:AgentAction
 		Range:	 ewhr:Situation

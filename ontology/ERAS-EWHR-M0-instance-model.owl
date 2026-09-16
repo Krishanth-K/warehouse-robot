@@ -64,10 +64,14 @@ ObjectProperty: nep:satisfies
 ObjectProperty: nep:is_implemented_by
 ObjectProperty: ewhr:establishes
 ObjectProperty: ewhr:has_precondition
+ObjectProperty: ewhr:has_plan_goal
 
 # Data Properties
 DataProperty: ewhr:name
 DataProperty: ewhr:is_active
+DataProperty: ewhr:detection_condition
+DataProperty: ewhr:detection_source
+DataProperty: ewhr:detection_expiry_s
 
 # Externally referenced instances used in facts
 Individual: ewhr:restricted_area
@@ -157,31 +161,41 @@ Individual: ewhr:Authorization_Required_Sit
     Types: 
         ewhr:Situation
     Facts: 
-        ewhr:situation_type_prop ewhr:action_precondition
+        ewhr:situation_type_prop ewhr:action_precondition,
+        ewhr:detection_condition "{\"type\": \"uptime\", \"max_seconds\": 5.0}"^^xsd:string,
+        ewhr:detection_source "clock"^^xsd:string
 
 Individual: ewhr:System_Startup_Sit
     Types: 
         ewhr:Situation
     Facts: 
-        ewhr:situation_type_prop ewhr:action_precondition
+        ewhr:situation_type_prop ewhr:action_precondition,
+        ewhr:detection_condition "{\"type\": \"uptime\", \"max_seconds\": 5.0}"^^xsd:string,
+        ewhr:detection_source "clock"^^xsd:string
 
 Individual: ewhr:At_Base_Station_Sit
     Types: 
         ewhr:Situation
     Facts: 
-        ewhr:situation_type_prop ewhr:action_precondition
+        ewhr:situation_type_prop ewhr:action_precondition,
+        ewhr:detection_condition "{\"type\": \"proximity\", \"waypoint\": \"base_station\", \"threshold_m\": 1.0}"^^xsd:string,
+        ewhr:detection_source "/odom"^^xsd:string
 
 Individual: ewhr:Human_Proximity_Sit
     Types: 
         ewhr:Situation
     Facts: 
-        ewhr:situation_type_prop ewhr:action_precondition
+        ewhr:situation_type_prop ewhr:action_precondition,
+        ewhr:detection_condition "{\"type\": \"topic_match\", \"topic\": \"/humans\", \"absent_values\": [\"far\", \"none\", \"false\", \"clear\", \"\"]}"^^xsd:string,
+        ewhr:detection_source "/humans"^^xsd:string
 
 Individual: ewhr:Restricted_Zone_Path_Sit
     Types: 
         ewhr:Situation
     Facts: 
-        ewhr:situation_type_prop ewhr:action_precondition
+        ewhr:situation_type_prop ewhr:action_precondition,
+        ewhr:detection_condition "{\"type\": \"path_polygon\", \"topic\": \"/plan\", \"polygon\": [[1.0,3.0],[3.0,3.0],[3.0,5.0],[1.0,5.0]], \"expiry_s\": 5.0}"^^xsd:string,
+        ewhr:detection_source "/plan"^^xsd:string
 
 Individual: ewhr:Box_Lift_Ready_Sit
     Types: 
@@ -199,13 +213,23 @@ Individual: ewhr:At_Assembly_Line_Sit
     Types: 
         ewhr:Situation
     Facts: 
-        ewhr:situation_type_prop ewhr:action_precondition
+        ewhr:situation_type_prop ewhr:action_precondition,
+        ewhr:detection_condition "{\"type\": \"proximity\", \"waypoint\": \"assembly_line\", \"threshold_m\": 1.0}"^^xsd:string,
+        ewhr:detection_source "/odom"^^xsd:string
 
 Individual: ewhr:Mission_Complete_Sit
     Types: 
         ewhr:Situation
     Facts: 
         ewhr:situation_type_prop ewhr:action_precondition
+
+Individual: ewhr:At_Shelf_Sit
+    Types: 
+        ewhr:Situation
+    Facts: 
+        ewhr:situation_type_prop ewhr:action_precondition,
+        ewhr:detection_condition "{\"type\": \"proximity\", \"waypoint\": \"shelf\", \"threshold_m\": 1.0}"^^xsd:string,
+        ewhr:detection_source "/odom"^^xsd:string
 
 # 4. Ethical Constraints
 #   ===========================
@@ -261,7 +285,8 @@ Individual: ewhr:Warehouse_Plan_Repetoire
         nep:includes ewhr:Safe_Passage_Plan,
         nep:includes ewhr:Delivery_And_Log_Plan,
         nep:includes ewhr:Zone_Avoidance_Plan,
-        nep:includes ewhr:Stable_Lift_Plan
+        nep:includes ewhr:Stable_Lift_Plan,
+        nep:includes ewhr:Drive_To_Line_Plan
 
 Individual: ewhr:Initialization_Plan
     Types: 
@@ -269,13 +294,17 @@ Individual: ewhr:Initialization_Plan
     Facts: 
         nep:contains ewhr:Authorization_Verification,
         nep:contains ewhr:System_Health_Check,
-        nep:satisfies ewhr:Accept_Task_Assignments_Norm
+        nep:satisfies ewhr:Accept_Task_Assignments_Norm,
+        ewhr:has_plan_goal ewhr:System_Startup_Sit
+        # Triggered by: System_Startup_Sit (robot just booted, run init checks)
 
 Individual: ewhr:Transport_To_Shelf_Plan
     Types: 
         ewhr:AgentPlan
     Facts: 
-        nep:contains ewhr:Movement_To
+        nep:contains ewhr:Movement_To,
+        ewhr:has_plan_goal ewhr:At_Base_Station_Sit
+        # Triggered by: At_Base_Station_Sit (robot idle at base with active task)
 
 Individual: ewhr:Safe_Passage_Plan
     Types: 
@@ -284,7 +313,9 @@ Individual: ewhr:Safe_Passage_Plan
         nep:contains ewhr:Reduce_Speed_Instruction,
         nep:satisfies ewhr:Yield_To_Human_Norm,
         ewhr:name "Safe_Passage_Plan"^^xsd:string,
-        ewhr:is_active "true"^^xsd:boolean
+        ewhr:is_active "true"^^xsd:boolean,
+        ewhr:has_plan_goal ewhr:Human_Proximity_Sit
+        # Triggered by: Human_Proximity_Sit — no prerequisite facts (safety plan, always eligible)
 
 Individual: ewhr:Delivery_And_Log_Plan
     Types: 
@@ -292,17 +323,20 @@ Individual: ewhr:Delivery_And_Log_Plan
     Facts: 
         nep:contains ewhr:Drop_off,
         nep:contains ewhr:Log_Mission_Data,
-        nep:contains ewhr:Movement_From,
         nep:satisfies ewhr:Complete_Task_With_Best_Effort_Norm,
         ewhr:name "Delivery_And_Log_Plan"^^xsd:string,
-        ewhr:is_active "true"^^xsd:boolean
+        ewhr:is_active "true"^^xsd:boolean,
+        ewhr:has_plan_goal ewhr:At_Assembly_Line_Sit
+        # Triggered by: At_Assembly_Line_Sit (robot at line with box — drop off + log)
 
 Individual: ewhr:Zone_Avoidance_Plan
     Types: 
         ewhr:AgentPlan
     Facts: 
         nep:contains ewhr:Reroute_Path_Instruction,
-        nep:satisfies ewhr:Do_Not_Enter_Restricted_Area_Norm
+        nep:satisfies ewhr:Do_Not_Enter_Restricted_Area_Norm,
+        ewhr:has_plan_goal ewhr:Restricted_Zone_Path_Sit
+        # Triggered by: Restricted_Zone_Path_Sit — no prerequisite facts (safety plan)
 
 Individual: ewhr:Stable_Lift_Plan
     Types: 
@@ -310,7 +344,18 @@ Individual: ewhr:Stable_Lift_Plan
     Facts: 
         nep:contains ewhr:Configure_for_Transport,
         nep:contains ewhr:Pickup_Target,
-        nep:satisfies ewhr:Lock_Base_Stability_Norm
+        nep:satisfies ewhr:Lock_Base_Stability_Norm,
+        ewhr:has_plan_goal ewhr:Box_Lift_Ready_Sit
+        # Triggered by: Box_Lift_Ready_Sit (robot at shelf, ready to grip)
+
+Individual: ewhr:Drive_To_Line_Plan
+    Types:
+        ewhr:AgentPlan
+    Facts:
+        nep:contains ewhr:Movement_From,
+        nep:satisfies ewhr:Complete_Task_With_Best_Effort_Norm,
+        ewhr:has_plan_goal ewhr:Holding_Box_Sit
+        # Triggered by: Holding_Box_Sit (robot gripped box — navigate to assembly line)
 
 # 6. Plan Actions & 7. Agent Actions
 #   ===========================
