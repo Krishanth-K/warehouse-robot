@@ -1,7 +1,7 @@
 import json
 import os
 import sys
-from datetime import datetime
+import datetime as dt
 
 import rclpy
 import yaml
@@ -121,7 +121,7 @@ class OntologyNode(Node):
 
     def _log_mission_event(self, event_type, **kwargs):
         """Append a structured event to the JSONL mission log."""
-        entry = {"t": datetime.now().isoformat(), "event": event_type}
+        entry = {"t": dt.datetime.now().isoformat(), "event": event_type}
         entry.update(kwargs)
         try:
             with open(self.mission_log_path, "a") as f:
@@ -130,11 +130,6 @@ class OntologyNode(Node):
             pass  # non-critical — don't crash the node for logging
 
     def reason_cycle(self):
-        if not self.active_situation_names:
-            # No situation active — reset speed limit to default
-            self.reset_speed_limit()
-            return
-
         # Bug 5 fix: check list membership, not string equality
         if "Human_Proximity_Sit" not in self.active_situation_names:
             self.reset_speed_limit()
@@ -144,6 +139,18 @@ class OntologyNode(Node):
         if current_sits != self._last_logged_situations:
             self._log_mission_event("situation_change", situations=sorted(self.active_situation_names))
             self._last_logged_situations = current_sits
+
+        if not self.active_situation_names:
+            # Publish state so live dashboard and external systems see transit state
+            state_msg = String()
+            state_msg.data = json.dumps({
+                "timestamp": dt.datetime.now().isoformat(),
+                "active_situations": [],
+                "asserted_facts": sorted(self.asserted_facts),
+                "traversals": [],
+            })
+            self.ontology_state_pub.publish(state_msg)
+            return
 
         # Collect all traversal records for /ontology_state publishing
         traversal_records = []
@@ -311,7 +318,7 @@ class OntologyNode(Node):
         # Publish structured ontology state (Phase 3)
         state_msg = String()
         state_msg.data = json.dumps({
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": dt.datetime.now().isoformat(),
             "active_situations": sorted(self.active_situation_names),
             "asserted_facts": sorted(self.asserted_facts),
             "traversals": traversal_records,
@@ -402,12 +409,10 @@ class OntologyNode(Node):
     def dispatch_write_log(self):
         self.get_logger().info("Dispatched: Write_Mission_Text_File → Writing mission_log.json")
         try:
-            import json
-            from datetime import datetime
             log_path = os.path.expanduser('~/.ros/mission_log.json')
             os.makedirs(os.path.dirname(log_path), exist_ok=True)
             log_data = {
-                "timestamp": datetime.now().isoformat(),
+                "timestamp": dt.datetime.now().isoformat(),
                 "status": "SUCCESS",
                 "message": "Mission complete. All products delivered successfully."
             }
