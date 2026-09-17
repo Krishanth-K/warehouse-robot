@@ -1,7 +1,8 @@
 WORKSPACE_DIR = .
 WORLD ?= warehouse.world
 
-.PHONY: all build ontology sim rviz slam nav clean-sim map-save
+.PHONY: all build ontology sim rviz slam nav clean-sim map-save \
+       log-ontology live-ontology graph-ontology log-mission
 
 all: build clean-sim
 	@echo "Launching simulation and RViz with $(WORLD)..."
@@ -40,3 +41,26 @@ nav:
 
 map-save:
 	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && ros2 run nav2_map_server map_saver_cli -f $(WORKSPACE_DIR)/maps/warehouse_map --ros-args -p use_sim_time:=true"
+
+# ── Ontology Observability ──────────────────────────────────────────
+
+log-ontology: ontology
+	@echo "Dumping ontology decision graph..."
+	@python3 scripts/log_ontology.py
+
+live-ontology:
+	@echo "Starting live ontology monitor (Ctrl+C to stop)..."
+	@bash -c "source $(WORKSPACE_DIR)/install/setup.bash && python3 scripts/live_ontology_monitor.py"
+
+graph-ontology: ontology
+	@echo "Generating ontology decision graph SVG..."
+	@python3 scripts/export_ontology_graph.py
+
+log-mission:
+	@echo "=== Mission Event Log ==="
+	@if [ -f ~/.ros/ontology_mission.jsonl ]; then \
+		cat ~/.ros/ontology_mission.jsonl | python3 -c "import sys,json; [print(json.dumps(json.loads(l),indent=2)) for l in sys.stdin]"; \
+	else \
+		echo "No mission log found at ~/.ros/ontology_mission.jsonl"; \
+		echo "Run the ontology node first to generate events."; \
+	fi
