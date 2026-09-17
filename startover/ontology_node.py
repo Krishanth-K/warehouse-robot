@@ -68,6 +68,9 @@ class OntologyNode(Node):
         self.nav_waypoints = []
         self.nav2_available = False  # set True once Nav2 server is confirmed reachable
         self._nav_retry_timer = None  # single reusable retry timer
+        # Maps situation name -> wall-clock time (float) when it first became active.
+        # Used by the ontology-driven temporal escalation engine.
+        self._situation_entry_times: dict = {}
 
         # 4. Dispatch Table Mapping AgentAction Short Names to local methods
         self.dispatch_table = {
@@ -98,7 +101,13 @@ class OntologyNode(Node):
         self.get_logger().info("Ontology Node Graph Traversal + Dispatcher Initialized.")
 
     def situation_callback(self, msg):
-        self.active_situation_name = msg.data.strip()
+        name = msg.data.strip()
+        if name != self.active_situation_name:
+            # Situation changed: reset elapsed timer for the new situation,
+            # but keep history of other situations for reference.
+            if name and name not in self._situation_entry_times:
+                self._situation_entry_times[name] = time.time()
+        self.active_situation_name = name
 
     def publish_telemetry(self, stage=1, situation=None, active_actions=None, plan_action=None, plan=None, norm=None, norm_ok=True, dispatched_action=None, narrative=""):
         try:
@@ -269,13 +278,6 @@ class OntologyNode(Node):
             - The IRI is not found in the loaded ontology.
         """
         sit_name = self.active_situation_name
-        if sit_name == "Authorization_Required_Sit":
-            if "Authorized_Fact" in self.asserted_facts or "Fact_Server_Credentials_Verified" in self.asserted_facts:
-                sit_name = "System_Startup_Sit"
-
-        if sit_name == "System_Startup_Sit":
-            if "System_Healthy_Fact" in self.asserted_facts or "Fact_LiDAR_and_Battery_Verified" in self.asserted_facts:
-                sit_name = "At_Base_Station_Sit"
 
         sits = self.world.search(iri=f"*{sit_name}")
         if not sits:
@@ -284,11 +286,111 @@ class OntologyNode(Node):
 
         active_sit = sits[0]
 
-        if self.active_situation_name != "Human_Proximity_Sit":
+        # ── OWL-driven transitions (fact-based + temporal) ────────────────
+        # _apply_situation_transitions reads nep:succeeds + either
+        # ewhr:requires_fact (immediate, fact-driven) or ewhr:timeout_sec
+        # (timed) from the OWL individual.  No names are hardcoded here.
+        active_sit = self._apply_situation_transitions(active_sit)
+
+        # ── OWL-driven speed cap ──────────────────────────────────
+        # Read ewhr:maintains_speed_cap from the resolved OWL Situation
+        # individual.  Reset speed to default only when the flag is absent
+        # or False — no situation name is referenced.
+        maintains_cap = getattr(active_sit, "maintains_speed_cap", None)
+        if isinstance(maintains_cap, list):
+            maintains_cap = maintains_cap[0] if maintains_cap else None
+        if not maintains_cap:
             self.reset_speed_limit()
 
         self.robot.recognizes = [active_sit]
         return active_sit
+
+    def _apply_situation_transitions(self, sit):
+        """
+        Generic OWL-driven situation escalation engine.
+
+        Reads three ontology properties from `sit`:
+          - `nep:succeeds`     (ObjectProperty) — the successor Situation.
+          - `ewhr:requires_fact` (DataProperty, string) — if declared, the
+            escalation is *fact-driven*: fires immediately once the named Fact
+            is present in `self.asserted_facts`.  Used for startup chain.
+          - `ewhr:timeout_sec`  (DataProperty, float)  — if declared (and
+            `requires_fact` is absent), the escalation is *time-driven*:
+            fires after the Situation has been active for that many seconds.
+
+        Both branches use the same `nep:succeeds` successor, keeping the
+        OWL model consistent.  Adding a new timed or fact-driven transition
+        requires only an OWL ABox edit — no code change.
+
+        Args:
+            sit: The OWL Situation individual currently active.
+
+        Returns:
+            The successor Situation individual if the condition is met, else `sit`.
+        """
+        try:
+            # Read successor list from the OWL graph
+            successors = getattr(sit, "succeeds", None)
+            if successors is None:
+                successors = []
+            if not isinstance(successors, list):
+                successors = [successors]
+
+            if not successors:
+                return sit  # No transition declared in ontology
+
+            successor = successors[0]
+
+            # ── Branch A: Fact-driven transition (ewhr:requires_fact) ────────
+            req_fact_vals = getattr(sit, "requires_fact", None)
+            if req_fact_vals is not None:
+                if not isinstance(req_fact_vals, list):
+                    req_fact_vals = [req_fact_vals]
+                for req_fact in req_fact_vals:
+                    if req_fact and req_fact in self.asserted_facts:
+                        self.get_logger().info(
+                            f"[ONTO-ESCALATE] Fact '{req_fact}' asserted → "
+                            f"escalating {sit.name} → {successor.name} "
+                            f"(ewhr:requires_fact read from OWL graph)"
+                        )
+                        if successor.name not in self._situation_entry_times:
+                            self._situation_entry_times[successor.name] = time.time()
+                        return successor
+                # Fact not yet present — stay in current situation
+                return sit
+
+            # ── Branch B: Time-driven transition (ewhr:timeout_sec) ─────────
+            timeout_vals = getattr(sit, "timeout_sec", None)
+            if timeout_vals is None:
+                return sit  # No trigger declared — transition disabled
+            if isinstance(timeout_vals, list):
+                timeout_sec = float(timeout_vals[0]) if timeout_vals else None
+            else:
+                timeout_sec = float(timeout_vals)
+
+            if timeout_sec is None:
+                return sit
+
+            entry_time = self._situation_entry_times.get(sit.name)
+            if entry_time is None:
+                self._situation_entry_times[sit.name] = time.time()
+                return sit
+
+            elapsed = time.time() - entry_time
+            if elapsed >= timeout_sec:
+                self.get_logger().warn(
+                    f"[ONTO-ESCALATE] Situation={sit.name} persisted {elapsed:.1f}s "
+                    f">= timeout={timeout_sec}s → escalating to {successor.name} "
+                    f"(ewhr:timeout_sec read from OWL graph)"
+                )
+                if successor.name not in self._situation_entry_times:
+                    self._situation_entry_times[successor.name] = time.time()
+                return successor
+
+        except Exception as e:
+            self.get_logger().error(f"[ONTO-ESCALATE] Error reading transition properties: {e}")
+
+        return sit
 
     def _resolve_agent_actions(self, active_sit):
         """
@@ -354,21 +456,17 @@ class OntologyNode(Node):
         if not isinstance(est_facts, list):
             est_facts = [est_facts]
 
-        one_shot_actions = {
-            "Verify_Server_Credentials",
-            "Verify_LiDAR_and_Battery",
-            "Drive_To_Shelf_Coordinates",
-            "Drive_To_Line_Coordinates",
-            "Calculate_New_Trajectory",
-            "Close_Gripper_Motor",
-            "Open_Gripper_Motor",
-            "Write_Mission_Text_File"
-        }
+        # Read ewhr:is_one_shot from the OWL AgentAction individual.
+        # No action names are hardcoded here; the ontology is the sole source
+        # of truth for which actions should fire at most once per phase.
+        one_shot_val = getattr(action, "is_one_shot", None)
+        if isinstance(one_shot_val, list):
+            one_shot_val = one_shot_val[0] if one_shot_val else None
+        is_one_shot = bool(one_shot_val)
 
-        is_one_shot = action.name in one_shot_actions
         already_asserted = any(
             fact and (fact.name in self.asserted_facts or fact.name in self.pending_facts) for fact in est_facts
-        ) or (self.is_navigating and action.name in ["Drive_To_Shelf_Coordinates", "Drive_To_Line_Coordinates"])
+        ) or (self.is_navigating and is_one_shot and not est_facts)
         return is_one_shot, est_facts, already_asserted
 
     def _resolve_plan_action(self, action):

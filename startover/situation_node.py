@@ -48,8 +48,6 @@ class SituationNode(Node):
         self.current_y = 0.0
         self.human_near = False
         self.obstacle_detected = False
-        self.obstacle_first_detected_time = None
-        self.yield_timeout_sec = 10.0
         self.path_crosses_restricted = False
         self.start_time = self.get_clock().now()
         self.last_plan_time = self.get_clock().now()
@@ -105,13 +103,11 @@ class SituationNode(Node):
         if obstacle_in_front:
             if not self.obstacle_detected:
                 self.obstacle_detected = True
-                self.obstacle_first_detected_time = self.get_clock().now()
             self.last_scan_time = self.get_clock().now()
         else:
             # Clear scan obstacle flag if clear for 2 seconds
             if (self.get_clock().now() - self.last_scan_time).nanoseconds / 1e9 > 2.0:
                 self.obstacle_detected = False
-                self.obstacle_first_detected_time = None
 
     def plan_callback(self, msg):
         self.last_plan_time = self.get_clock().now()
@@ -149,20 +145,12 @@ class SituationNode(Node):
         if self.human_near:
             msg.data = "Human_Proximity_Sit"
         elif self.obstacle_detected:
-            # Measure how long obstacle has been present in front
-            if self.obstacle_first_detected_time is not None:
-                elapsed_yield = (self.get_clock().now() - self.obstacle_first_detected_time).nanoseconds / 1e9
-            else:
-                elapsed_yield = 0.0
-
-            if elapsed_yield < self.yield_timeout_sec:
-                # Stage 1: Yield and wait for obstacle to clear
-                msg.data = "Human_Proximity_Sit"
-                self.get_logger().info(f"[SITUATION] Obstacle in front — Yielding & waiting ({elapsed_yield:.1f}s / {self.yield_timeout_sec}s)...", throttle_duration_sec=1.0)
-            else:
-                # Stage 2: Obstacle persisted after yield window -> Escalate to Restricted_Zone_Path_Sit for trajectory re-planning
-                msg.data = "Restricted_Zone_Path_Sit"
-                self.get_logger().warn("[SITUATION] Obstacle persisted after yield timeout! Escalating to Restricted_Zone_Path_Sit for rerouting.", throttle_duration_sec=2.0)
+            # Obstacle in front — assert Human_Proximity_Sit.
+            # The ontology node reads nep:succeeds + ewhr:timeout_sec from the
+            # OWL graph and escalates to Restricted_Zone_Path_Sit after 10 s
+            # without any duration logic here.
+            msg.data = "Human_Proximity_Sit"
+            self.get_logger().info("[SITUATION] Obstacle in front — asserting Human_Proximity_Sit.", throttle_duration_sec=2.0)
         elif self.path_crosses_restricted:
             # Check for plan staleness
             if (self.get_clock().now() - self.last_plan_time).nanoseconds / 1e9 > 5.0:

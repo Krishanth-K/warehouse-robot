@@ -78,6 +78,31 @@ DataProperty: ewhr:name
 	      Domain: ewhr:AgentPlan
 	      Range:  xsd:string
 
+# Temporal escalation: how many seconds a Situation persists before
+# the reasoner transitions to its nep:succeeds successor.
+DataProperty: ewhr:timeout_sec
+	      Domain: ewhr:Situation
+	      Range:  xsd:float
+
+# Fact-driven escalation: name of the established Fact that, when present
+# in the asserted-facts set, immediately triggers a nep:succeeds transition.
+DataProperty: ewhr:requires_fact
+	      Domain: ewhr:Situation
+	      Range:  xsd:string
+
+# Speed cap flag: if "true", the active Situation requires reduced speed
+# and the reasoner must NOT reset the speed limit to default.
+DataProperty: ewhr:maintains_speed_cap
+	      Domain: ewhr:Situation
+	      Range:  xsd:boolean
+
+# One-shot guard: if "true", the AgentAction must execute at most once
+# per mission phase (determined by its established Fact being asserted).
+DataProperty: ewhr:is_one_shot
+	      Domain: ewhr:AgentAction
+	      Range:  xsd:boolean
+
+
 ObjectProperty: ewhr:has_action_goal
 		Domain:  ewhr:AgentAction
 		Range:	 ewhr:Situation
