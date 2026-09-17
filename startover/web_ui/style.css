@@ -698,3 +698,90 @@ select:focus {
 .success-entry .log-msg { color: var(--color-success); }
 .warn-entry .log-msg { color: var(--color-warning); }
 
+/* ── OWL Transition Panel ─────────────────────────────────────────────────── */
+.transition-panel {
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid rgba(255,255,255,0.07);
+  border-radius: var(--radius-md);
+  padding: 8px 14px;
+  margin: 6px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Legend row */
+.transition-legend {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 10px;
+  font-family: var(--font-mono);
+}
+.tl-item   { opacity: 0.75; }
+.tl-timeout { color: #f97316; }
+.tl-fact    { color: #a855f7; }
+.tl-oneshot { color: #d946ef; }
+.tl-speedcap{ color: #06b6d4; }
+
+/* Countdown rows */
+.transition-countdowns {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.transition-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+}
+.tr-sit {
+  min-width: 200px;
+  color: var(--color-accent);
+  font-size: 10px;
+}
+.tr-bar-wrap {
+  flex: 1;
+  height: 6px;
+  background: rgba(255,255,255,0.08);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.tr-bar {
+  height: 100%;
+  border-radius: 4px;
+  transition: width 0.8s ease, background 0.4s ease;
+}
+.tr-label {
+  min-width: 180px;
+  text-align: right;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+.fact-trigger { color: #a855f7; }
+.fact-done    { color: #10b981; font-weight: 600; }
+
+/* Escalation flash banner */
+.escalation-banner {
+  display: none;
+  background: rgba(249,115,22,0.15);
+  border: 1px solid #f97316;
+  border-radius: var(--radius-sm);
+  padding: 5px 12px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: #fed7aa;
+}
+.escalation-banner.flash {
+  display: block;
+  animation: esc-pulse 0.5s ease 3;
+}
+.esc-arrow { color: #f97316; font-weight: 700; margin-right: 6px; }
+
+@keyframes esc-pulse {
+  0%   { box-shadow: 0 0 0 0 rgba(249,115,22,0.6); }
+  50%  { box-shadow: 0 0 14px 6px rgba(249,115,22,0.3); }
+  100% { box-shadow: 0 0 0 0 rgba(249,115,22,0); }
+}

@@ -47,6 +47,7 @@ const inspectorStatus = document.getElementById('inspectorStatus');
 const inspectorDesc = document.getElementById('inspectorDesc');
 const inspectorEdges = document.getElementById('inspectorEdges');
 const closeInspectorBtn = document.getElementById('closeInspectorBtn');
+const transitionPanel = document.getElementById('transitionPanel');
 
 // ── Navbar Tab Routing ─────────────────────────────────────────────────────
 function initNavbar() {
@@ -152,6 +153,9 @@ function updateDashboard(state) {
 
     // Update Cytoscape Graph Highlights
     updateGraphHighlights(state.telemetry);
+
+    // OWL-driven transition countdown and escalation banner
+    updateTransitionPanel(state.telemetry);
   }
 }
 
@@ -200,15 +204,33 @@ function loadDynamicOntologyGraph(graphData) {
   const cyElements = [];
 
   graphData.nodes.forEach(n => {
+    // Build extra classes from OWL metadata
+    let extraClasses = n.category;
+    if (n.is_one_shot) extraClasses += ' one-shot';
+    if (n.maintains_speed_cap) extraClasses += ' speed-cap';
+    if (n.timeout_sec != null) extraClasses += ' timed-sit';
+    if (n.requires_fact) extraClasses += ' fact-sit';
+
     cyElements.push({
-      data: { id: n.id, label: n.label },
-      classes: n.category
+      data: {
+        id: n.id, label: n.label,
+        timeout_sec: n.timeout_sec || null,
+        requires_fact: n.requires_fact || null,
+        maintains_speed_cap: n.maintains_speed_cap || false,
+        is_one_shot: n.is_one_shot || false
+      },
+      classes: extraClasses
     });
   });
 
   graphData.edges.forEach(e => {
+    // Add edge_class ("transition") and trigger ("timeout"/"fact") as CSS classes
+    let edgeClasses = '';
+    if (e.edge_class) edgeClasses += e.edge_class;
+    if (e.trigger) edgeClasses += ' ' + e.trigger;
     cyElements.push({
-      data: { source: e.source, target: e.target, label: e.label }
+      data: { source: e.source, target: e.target, label: e.label },
+      classes: edgeClasses.trim()
     });
   });
 
@@ -258,53 +280,56 @@ function initOntologyGraph() {
           'height': 28
         }
       },
-      {
-        selector: 'node.sit', style: { 'background-color': '#3b82f6', 'border-color': '#60a5fa' }
-      },
-      {
-        selector: 'node.act', style: { 'background-color': '#8b5cf6', 'border-color': '#a78bfa' }
-      },
-      {
-        selector: 'node.planact', style: { 'background-color': '#ec4899', 'border-color': '#f472b6' }
-      },
-      {
-        selector: 'node.plan', style: { 'background-color': '#10b981', 'border-color': '#34d399' }
-      },
-      {
-        selector: 'node.norm', style: { 'background-color': '#f59e0b', 'border-color': '#fbbf24' }
-      },
+      { selector: 'node.sit',     style: { 'background-color': '#3b82f6', 'border-color': '#60a5fa' } },
+      { selector: 'node.act',     style: { 'background-color': '#8b5cf6', 'border-color': '#a78bfa' } },
+      { selector: 'node.planact', style: { 'background-color': '#ec4899', 'border-color': '#f472b6' } },
+      { selector: 'node.plan',    style: { 'background-color': '#10b981', 'border-color': '#34d399' } },
+      { selector: 'node.norm',    style: { 'background-color': '#f59e0b', 'border-color': '#fbbf24' } },
+      // OWL-metadata badges
+      { selector: 'node.timed-sit',  style: { 'border-color': '#f97316', 'border-width': 3 } },
+      { selector: 'node.fact-sit',   style: { 'border-color': '#a855f7', 'border-width': 3 } },
+      { selector: 'node.speed-cap',  style: { 'border-style': 'double', 'border-color': '#06b6d4' } },
+      { selector: 'node.one-shot',   style: { 'border-style': 'dashed',  'border-color': '#d946ef' } },
       {
         selector: 'node.active',
         style: {
-          'width': 36,
-          'height': 36,
-          'border-width': 4,
-          'border-color': '#38bdf8',
-          'shadow-blur': 25,
-          'shadow-color': '#38bdf8',
-          'shadow-opacity': 0.8
+          'width': 36, 'height': 36,
+          'border-width': 4, 'border-color': '#38bdf8',
+          'shadow-blur': 25, 'shadow-color': '#38bdf8', 'shadow-opacity': 0.8
         }
       },
       {
         selector: 'edge',
         style: {
-          'width': 2,
-          'line-color': '#334155',
-          'target-arrow-color': '#334155',
-          'target-arrow-shape': 'triangle',
+          'width': 2, 'line-color': '#334155',
+          'target-arrow-color': '#334155', 'target-arrow-shape': 'triangle',
           'curve-style': 'bezier',
-          'label': 'data(label)',
-          'font-size': '8px',
-          'color': '#64748b'
+          'label': 'data(label)', 'font-size': '8px', 'color': '#64748b'
         }
       },
       {
         selector: 'edge.active-edge',
+        style: { 'width': 3, 'line-color': '#38bdf8', 'target-arrow-color': '#38bdf8' }
+      },
+      // Transition edges (nep:succeeds) rendered as dashed arrows
+      {
+        selector: 'edge.transition',
         style: {
-          'width': 3,
-          'line-color': '#38bdf8',
-          'target-arrow-color': '#38bdf8'
+          'line-style': 'dashed', 'line-dash-pattern': [8, 4],
+          'width': 2.5, 'curve-style': 'unbundled-bezier',
+          'control-point-distances': [60], 'control-point-weights': [0.5],
+          'target-arrow-shape': 'triangle', 'font-size': '8px'
         }
+      },
+      // Timeout transitions — orange
+      {
+        selector: 'edge.transition.timeout',
+        style: { 'line-color': '#f97316', 'target-arrow-color': '#f97316', 'color': '#f97316' }
+      },
+      // Fact-driven transitions — purple
+      {
+        selector: 'edge.transition.fact',
+        style: { 'line-color': '#a855f7', 'target-arrow-color': '#a855f7', 'color': '#a855f7' }
       }
     ],
 
@@ -541,6 +566,68 @@ function updateGraphHighlights(telemetry) {
     lastLoggedNarrative = telemetry.narrative;
     const logType = (chain.norm_ok === false) ? 'warn' : (telemetry.dispatched_action ? 'success' : 'info');
     appendLog(logType, `[Stage ${telemetry.stage || 1}] ${telemetry.narrative}`);
+  }
+}
+
+// ── OWL Transition Panel: countdown timers + escalation banners ──────────────
+// Reads situation_transitions and last_escalation from telemetry.
+// Reflects what is declared in the OWL ABox — no situation names hardcoded here.
+let lastEscalationAt = 0;
+
+function updateTransitionPanel(telemetry) {
+  if (!transitionPanel) return;
+
+  const transitions = telemetry.situation_transitions || {};
+  const esc = telemetry.last_escalation || {};
+
+  // ─ Live countdown rows ─────────────────────────────────────────
+  // Build rows from the situation_transitions map (sit name → elapsed seconds).
+  // The OWL graph data already loaded into Cytoscape holds the timeout_sec per node.
+  const rows = Object.entries(transitions).map(([sit, elapsed]) => {
+    const node = cy ? cy.getElementById(sit) : null;
+    const timeoutSec = node ? node.data('timeout_sec') : null;
+    const reqFact = node ? node.data('requires_fact') : null;
+
+    if (timeoutSec != null) {
+      const remaining = Math.max(0, timeoutSec - elapsed);
+      const pct = Math.min(100, (elapsed / timeoutSec) * 100);
+      const color = pct > 80 ? '#ef4444' : pct > 50 ? '#f97316' : '#38bdf8';
+      return `
+        <div class="transition-row">
+          <span class="tr-sit">⏱ ${sit}</span>
+          <div class="tr-bar-wrap">
+            <div class="tr-bar" style="width:${pct.toFixed(1)}%;background:${color}"></div>
+          </div>
+          <span class="tr-label">${elapsed.toFixed(1)}s / ${timeoutSec}s → ${remaining.toFixed(1)}s left</span>
+        </div>`;
+    } else if (reqFact) {
+      const done = (telemetry.asserted_facts || []).includes(reqFact);
+      return `
+        <div class="transition-row">
+          <span class="tr-sit">🔑 ${sit}</span>
+          <span class="tr-label fact-trigger ${done ? 'fact-done' : ''}">
+            awaiting fact: <b>${reqFact}</b> ${done ? '✔ READY' : ''}
+          </span>
+        </div>`;
+    }
+    return '';
+  }).filter(Boolean).join('');
+
+  const countdownDiv = document.getElementById('transitionCountdowns');
+  if (countdownDiv) countdownDiv.innerHTML = rows || '<span class="chip chip-empty">No active timed transitions</span>';
+
+  // ─ Escalation flash banner ──────────────────────────────────
+  const escBanner = document.getElementById('escalationBanner');
+  if (escBanner && esc.at && esc.at !== lastEscalationAt) {
+    lastEscalationAt = esc.at;
+    const triggerInfo = esc.trigger === 'timeout'
+      ? `⏱ ${esc.elapsed_sec}s ≥ ${esc.timeout_sec}s timeout`
+      : `🔑 fact '${esc.fact}' asserted`;
+    escBanner.innerHTML =
+      `<span class="esc-arrow">⚡ ESCALATION:</span> <b>${esc.from}</b> → <b>${esc.to}</b> — ${triggerInfo}`;
+    escBanner.classList.add('flash');
+    appendLog('warn', `[ONTO-ESCALATE] ${esc.from} → ${esc.to} (${triggerInfo})`);
+    setTimeout(() => escBanner.classList.remove('flash'), 4000);
   }
 }
 

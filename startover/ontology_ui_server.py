@@ -56,19 +56,45 @@ def build_dynamic_ontology_graph():
                 "category": category
             })
 
-        # 1. Situations
+        # 1. Situations — annotate with transition metadata from OWL
         for s in world.search(type=ewhr_ns.Situation):
-            add_node(s, "sit")
+            if not hasattr(s, 'name') or s.name in node_ids:
+                continue
+            node_ids.add(s.name)
+            # Read OWL-declared transition properties for visualizer badges
+            timeout_val = getattr(s, 'timeout_sec', None)
+            if isinstance(timeout_val, list): timeout_val = timeout_val[0] if timeout_val else None
+            req_fact = getattr(s, 'requires_fact', None)
+            if isinstance(req_fact, list): req_fact = req_fact[0] if req_fact else None
+            maintains_cap = getattr(s, 'maintains_speed_cap', None)
+            if isinstance(maintains_cap, list): maintains_cap = maintains_cap[0] if maintains_cap else None
+            nodes.append({
+                "id": s.name,
+                "label": s.name,
+                "category": "sit",
+                "timeout_sec": float(timeout_val) if timeout_val is not None else None,
+                "requires_fact": str(req_fact) if req_fact else None,
+                "maintains_speed_cap": bool(maintains_cap) if maintains_cap else False
+            })
 
-        # 2. AgentActions
+        # 2. AgentActions — annotate with is_one_shot flag
         for a in world.search(type=ewhr_ns.AgentAction):
-            add_node(a, "act")
+            if not hasattr(a, 'name') or a.name in node_ids:
+                continue
+            node_ids.add(a.name)
+            one_shot_val = getattr(a, 'is_one_shot', None)
+            if isinstance(one_shot_val, list): one_shot_val = one_shot_val[0] if one_shot_val else None
+            nodes.append({
+                "id": a.name,
+                "label": a.name,
+                "category": "act",
+                "is_one_shot": bool(one_shot_val) if one_shot_val is not None else False
+            })
             preconditions = getattr(a, "has_precondition", [])
             if not isinstance(preconditions, list):
                 preconditions = [preconditions]
             for p in preconditions:
                 if hasattr(p, 'name'):
-                    add_node(p, "sit")
                     edges.append({
                         "source": p.name,
                         "target": a.name,
@@ -119,6 +145,42 @@ def build_dynamic_ontology_graph():
         # 5. Norms
         for n in world.search(type=ewhr_ns.Norm) + world.search(type=nep_ns.Norm):
             add_node(n, "norm")
+
+        # 6. Situation Transitions (nep:succeeds) — OWL-modelled escalation arcs
+        for s in world.search(type=ewhr_ns.Situation):
+            if not hasattr(s, 'name'):
+                continue
+            successors = getattr(s, 'succeeds', None)
+            if not successors:
+                continue
+            if not isinstance(successors, list):
+                successors = [successors]
+            for succ in successors:
+                if not hasattr(succ, 'name'):
+                    continue
+                # Determine trigger type from OWL properties
+                req_fact = getattr(s, 'requires_fact', None)
+                if isinstance(req_fact, list): req_fact = req_fact[0] if req_fact else None
+                timeout_val = getattr(s, 'timeout_sec', None)
+                if isinstance(timeout_val, list): timeout_val = timeout_val[0] if timeout_val else None
+
+                if req_fact:
+                    edge_label = f"succeeds (fact: {req_fact})"
+                    trigger = "fact"
+                elif timeout_val is not None:
+                    edge_label = f"succeeds ({float(timeout_val):.0f}s timeout)"
+                    trigger = "timeout"
+                else:
+                    edge_label = "nep:succeeds"
+                    trigger = "generic"
+
+                edges.append({
+                    "source": s.name,
+                    "target": succ.name,
+                    "label": edge_label,
+                    "edge_class": "transition",
+                    "trigger": trigger
+                })
 
         return {"nodes": nodes, "edges": edges}
     except Exception as e:

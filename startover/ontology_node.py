@@ -71,6 +71,8 @@ class OntologyNode(Node):
         # Maps situation name -> wall-clock time (float) when it first became active.
         # Used by the ontology-driven temporal escalation engine.
         self._situation_entry_times: dict = {}
+        # Tracks the most recent escalation event for telemetry display.
+        self._last_escalation: dict = {}
 
         # 4. Dispatch Table Mapping AgentAction Short Names to local methods
         self.dispatch_table = {
@@ -146,7 +148,16 @@ class OntologyNode(Node):
                 "navigation_status": {
                     "is_navigating": self.is_navigating,
                     "waypoints_remaining": len(self.nav_waypoints)
-                }
+                },
+                # OWL-driven transition telemetry — consumed by the web visualizer
+                # to render countdown timers and escalation event banners.
+                "situation_transitions": {
+                    # For each situation currently being tracked, publish elapsed time
+                    # so the UI can render a live countdown toward timeout_sec.
+                    sit: round(time.time() - entry, 1)
+                    for sit, entry in self._situation_entry_times.items()
+                },
+                "last_escalation": self._last_escalation
             }
 
             msg = String()
@@ -355,6 +366,11 @@ class OntologyNode(Node):
                         )
                         if successor.name not in self._situation_entry_times:
                             self._situation_entry_times[successor.name] = time.time()
+                        self._last_escalation = {
+                            "from": sit.name, "to": successor.name,
+                            "trigger": "fact", "fact": req_fact,
+                            "at": time.time()
+                        }
                         return successor
                 # Fact not yet present — stay in current situation
                 return sit
@@ -385,6 +401,11 @@ class OntologyNode(Node):
                 )
                 if successor.name not in self._situation_entry_times:
                     self._situation_entry_times[successor.name] = time.time()
+                self._last_escalation = {
+                    "from": sit.name, "to": successor.name,
+                    "trigger": "timeout", "elapsed_sec": round(elapsed, 1),
+                    "timeout_sec": timeout_sec, "at": time.time()
+                }
                 return successor
 
         except Exception as e:
