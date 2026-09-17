@@ -12,8 +12,21 @@ from rclpy.action import ActionClient
 from rclpy.node import Node
 from std_msgs.msg import String, Float32
 
-# Hardcoded path to owlready2 to avoid import errors in ROS
-sys.path.append("/home/krish/.pyenv/versions/webots-venv/lib/python3.11/site-packages")
+# owlready2 import with fallback paths for ROS environments
+try:
+    import owlready2
+except ImportError:
+    home = os.path.expanduser("~")
+    possible_paths = [
+        os.path.join(home, ".pyenv/versions/3.11.0/envs/ros-venv/lib/python3.11/site-packages"),
+        os.path.join(home, ".pyenv/versions/webots-venv/lib/python3.11/site-packages"),
+    ]
+    for path in possible_paths:
+        if os.path.exists(path):
+            sys.path.append(path)
+            break
+    import owlready2
+
 from owlready2 import *
 from startover.load_ontology import load_ewhr_world
 
