@@ -560,7 +560,7 @@ class OntologyNode(Node):
             "Action=Calculate_New_Trajectory → Plan=Zone_Avoidance_Plan → "
             "Norm=Do_Not_Enter_Restricted_Area_Norm (AUTHORIZED)"
         )
-        self.get_logger().warn("[ONTO-EXEC] Obstacle detected! Asserting veto — stopping all motion.")
+        self.get_logger().warn("[ONTO-EXEC] Yield timeout (>10s) exceeded! Asserting veto & executing 45° avoidance maneuver.")
 
         # 1. Assert veto: block teleop AND Nav2 via cmd_vel_filter
         self._set_veto(True)
@@ -568,26 +568,34 @@ class OntologyNode(Node):
         self.cmd_vel_pub.publish(stop_twist)
 
         if self.is_navigating and self.nav_goal_handle:
-            self.get_logger().info("[ONTO-EXEC] Cancelling active Nav2 goal due to obstacle.")
+            self.get_logger().info("[ONTO-EXEC] Cancelling active Nav2 goal due to obstacle reroute.")
             self.nav_client.cancel_goal_async(self.nav_goal_handle)
 
         # 2. Pause 1 second — consult ontology Zone_Avoidance_Plan
         self.get_logger().info("[ONTO-REASONING] Pausing 1.0 s to consult Zone_Avoidance_Plan...")
         time.sleep(1.0)
 
-        # 3. Ontology plan: turn 90° away from obstacle
-        self.get_logger().warn("[ONTO-EXEC] Executing Zone_Avoidance_Plan: turning 90° from obstacle...")
+        # 3. Ontology plan: turn 45° away (pi/4 rad at 0.5 rad/s -> ~1.57s turn time)
+        self.get_logger().warn("[ONTO-EXEC] Executing Zone_Avoidance_Plan: turning 45° away from obstacle...")
         turn_twist = Twist()
-        turn_twist.angular.z = 0.8
+        turn_twist.angular.z = 0.5
         start_turn = time.time()
-        while time.time() - start_turn < 1.5:
+        while time.time() - start_turn < 1.57:
             self.cmd_vel_pub.publish(turn_twist)
-            time.sleep(0.1)
+            time.sleep(0.05)
 
-        # 4. Stop rotation — veto stays ON until LiDAR confirms clear path
-        #    The filter's own LiDAR E-stop will re-enable motion automatically
+        # 4. Move forward past obstacle
+        self.get_logger().info("[ONTO-EXEC] Moving forward past obstacle...")
+        move_twist = Twist()
+        move_twist.linear.x = 0.2
+        start_move = time.time()
+        while time.time() - start_move < 2.0:
+            self.cmd_vel_pub.publish(move_twist)
+            time.sleep(0.05)
+
+        # 5. Stop movement — release veto so filter/Nav2 takes over
         self.cmd_vel_pub.publish(stop_twist)
-        self.get_logger().info("[ONTO-EXEC] Turn complete. Releasing veto — filter takes over.")
+        self.get_logger().info("[ONTO-EXEC] 45° Avoidance maneuver complete. Releasing veto.")
         self._set_veto(False)
         return "SYNC_SUCCESS"
 

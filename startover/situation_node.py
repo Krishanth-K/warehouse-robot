@@ -49,7 +49,7 @@ class SituationNode(Node):
         self.human_near = False
         self.obstacle_detected = False
         self.obstacle_first_detected_time = None
-        self.yield_timeout_sec = 3.0
+        self.yield_timeout_sec = 10.0
         self.path_crosses_restricted = False
         self.start_time = self.get_clock().now()
         self.last_plan_time = self.get_clock().now()
