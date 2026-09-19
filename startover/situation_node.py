@@ -145,10 +145,7 @@ class SituationNode(Node):
         if self.human_near:
             msg.data = "Human_Proximity_Sit"
         elif self.obstacle_detected:
-            # Obstacle in front — assert Human_Proximity_Sit.
-            # The ontology node reads nep:succeeds + ewhr:timeout_sec from the
-            # OWL graph and escalates to Restricted_Zone_Path_Sit after 10 s
-            # without any duration logic here.
+            # Obstacle detected in front arc — assert Human_Proximity_Sit
             msg.data = "Human_Proximity_Sit"
             self.get_logger().info("[SITUATION] Obstacle in front — asserting Human_Proximity_Sit.", throttle_duration_sec=2.0)
         elif self.path_crosses_restricted:

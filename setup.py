@@ -45,6 +45,7 @@ setup(
             'ontology_logging_node = startover.ontology_logging_node:main',
             'ontology_ui_server = startover.ontology_ui_server:main',
             'human_detector_node = startover.human_detector_node:main',
+            'autopilot = startover.autopilot_node:main',
         ],
     },
 )

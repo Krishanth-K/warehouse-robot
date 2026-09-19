@@ -81,7 +81,6 @@ class OntologyNode(Node):
             "Drive_To_Shelf_Coordinates": self.dispatch_drive_to_shelf,
             "Drive_To_Line_Coordinates": self.dispatch_drive_to_line,
             "Set_Motor_Velocity_0.5": self.dispatch_set_speed_limit,
-            "Calculate_New_Trajectory": self.dispatch_reroute,
             "Engage_Wheel_Brakes": self.dispatch_engage_brakes,
             "Close_Gripper_Motor": self.dispatch_noop_arm,
             "Open_Gripper_Motor": self.dispatch_noop_arm,
@@ -672,51 +671,6 @@ class OntologyNode(Node):
             self.get_logger().warn("[ONTO-VETO] Motion BLOCKED — veto active")
         else:
             self.get_logger().info("[ONTO-VETO] Motion RELEASED — veto cleared")
-
-    def dispatch_reroute(self):
-        self.get_logger().warn(
-            "[ONTO-EVAL] Situation=Restricted_Zone_Path_Sit → "
-            "Action=Calculate_New_Trajectory → Plan=Zone_Avoidance_Plan → "
-            "Norm=Do_Not_Enter_Restricted_Area_Norm (AUTHORIZED)"
-        )
-        self.get_logger().warn("[ONTO-EXEC] Yield timeout (>10s) exceeded! Asserting veto & executing 45° avoidance maneuver.")
-
-        # 1. Assert veto: block teleop AND Nav2 via cmd_vel_filter
-        self._set_veto(True)
-        stop_twist = Twist()
-        self.cmd_vel_pub.publish(stop_twist)
-
-        if self.is_navigating and self.nav_goal_handle:
-            self.get_logger().info("[ONTO-EXEC] Cancelling active Nav2 goal due to obstacle reroute.")
-            self.nav_client.cancel_goal_async(self.nav_goal_handle)
-
-        # 2. Pause 1 second — consult ontology Zone_Avoidance_Plan
-        self.get_logger().info("[ONTO-REASONING] Pausing 1.0 s to consult Zone_Avoidance_Plan...")
-        time.sleep(1.0)
-
-        # 3. Ontology plan: turn 45° away (pi/4 rad at 0.5 rad/s -> ~1.57s turn time)
-        self.get_logger().warn("[ONTO-EXEC] Executing Zone_Avoidance_Plan: turning 45° away from obstacle...")
-        turn_twist = Twist()
-        turn_twist.angular.z = 0.5
-        start_turn = time.time()
-        while time.time() - start_turn < 1.57:
-            self.cmd_vel_pub.publish(turn_twist)
-            time.sleep(0.05)
-
-        # 4. Move forward past obstacle
-        self.get_logger().info("[ONTO-EXEC] Moving forward past obstacle...")
-        move_twist = Twist()
-        move_twist.linear.x = 0.2
-        start_move = time.time()
-        while time.time() - start_move < 2.0:
-            self.cmd_vel_pub.publish(move_twist)
-            time.sleep(0.05)
-
-        # 5. Stop movement — release veto so filter/Nav2 takes over
-        self.cmd_vel_pub.publish(stop_twist)
-        self.get_logger().info("[ONTO-EXEC] 45° Avoidance maneuver complete. Releasing veto.")
-        self._set_veto(False)
-        return "SYNC_SUCCESS"
 
     def dispatch_engage_brakes(self):
         self.get_logger().info("Dispatched: Engage_Wheel_Brakes → Publishing zero velocity to hold base stable")

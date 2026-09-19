@@ -348,7 +348,6 @@ function initOntologyGraph() {
       { data: { id: 'act_sensors', label: 'Verify_LiDAR_and_Battery' }, classes: 'act' },
       { data: { id: 'act_shelf', label: 'Drive_To_Shelf_Coordinates' }, classes: 'act' },
       { data: { id: 'act_speed', label: 'Set_Motor_Velocity_0.5' }, classes: 'act' },
-      { data: { id: 'act_reroute', label: 'Calculate_New_Trajectory' }, classes: 'act' },
       { data: { id: 'act_line', label: 'Drive_To_Line_Coordinates' }, classes: 'act' },
       { data: { id: 'act_log', label: 'Write_Mission_Text_File' }, classes: 'act' },
 
@@ -357,7 +356,6 @@ function initOntologyGraph() {
       { data: { id: 'pact_sensors', label: 'System_Health_Check' }, classes: 'planact' },
       { data: { id: 'pact_shelf', label: 'Movement_To' }, classes: 'planact' },
       { data: { id: 'pact_speed', label: 'Reduce_Speed_Instruction' }, classes: 'planact' },
-      { data: { id: 'pact_reroute', label: 'Reroute_Path_Instruction' }, classes: 'planact' },
       { data: { id: 'pact_line', label: 'Movement_From' }, classes: 'planact' },
       { data: { id: 'pact_log', label: 'Log_Mission_Data' }, classes: 'planact' },
 
@@ -379,7 +377,6 @@ function initOntologyGraph() {
       { data: { source: 'sit_startup', target: 'act_sensors', label: 'has_precondition⁻¹' } },
       { data: { source: 'sit_base', target: 'act_shelf', label: 'has_precondition⁻¹' } },
       { data: { source: 'sit_human', target: 'act_speed', label: 'has_precondition⁻¹' } },
-      { data: { source: 'sit_obstacle', target: 'act_reroute', label: 'has_precondition⁻¹' } },
       { data: { source: 'sit_holding', target: 'act_line', label: 'has_precondition⁻¹' } },
       { data: { source: 'sit_mission', target: 'act_log', label: 'has_precondition⁻¹' } },
 
@@ -387,7 +384,6 @@ function initOntologyGraph() {
       { data: { source: 'act_sensors', target: 'pact_sensors', label: 'is_implemented_by⁻¹' } },
       { data: { source: 'act_shelf', target: 'pact_shelf', label: 'is_implemented_by⁻¹' } },
       { data: { source: 'act_speed', target: 'pact_speed', label: 'is_implemented_by⁻¹' } },
-      { data: { source: 'act_reroute', target: 'pact_reroute', label: 'is_implemented_by⁻¹' } },
       { data: { source: 'act_line', target: 'pact_line', label: 'is_implemented_by⁻¹' } },
       { data: { source: 'act_log', target: 'pact_log', label: 'is_implemented_by⁻¹' } },
 
@@ -395,7 +391,6 @@ function initOntologyGraph() {
       { data: { source: 'pact_sensors', target: 'plan_init', label: 'contains⁻¹' } },
       { data: { source: 'pact_shelf', target: 'plan_shelf', label: 'contains⁻¹' } },
       { data: { source: 'pact_speed', target: 'plan_safe', label: 'contains⁻¹' } },
-      { data: { source: 'pact_reroute', target: 'plan_zone', label: 'contains⁻¹' } },
       { data: { source: 'pact_line', target: 'plan_delivery', label: 'contains⁻¹' } },
       { data: { source: 'pact_log', target: 'plan_delivery', label: 'contains⁻¹' } },
 
@@ -499,7 +494,6 @@ function getOntologyNodeDescription(nodeId, category) {
     'Restricted_Zone_Path_Sit': 'Triggered when an obstacle or restricted zone lies directly on robot trajectory.',
     'Holding_Box_Sit': 'Robot has picked up payload box and is transporting it.',
     'Mission_Complete_Sit': 'Robot has arrived at destination and task is completed.',
-    'Calculate_New_Trajectory': 'Computes an alternative detour path avoiding blocked grid cells.',
     'Set_Motor_Velocity_0.5': 'Clamps maximum robot speed to 0.3-0.5 m/s near humans.',
     'Yield_To_Human_Norm': 'Deontic Norm: Robot MUST yield right of way and slow down near human operators.',
     'Do_Not_Enter_Restricted_Area_Norm': 'Deontic Norm: Robot MUST NOT cross into restricted or blocked zones.'

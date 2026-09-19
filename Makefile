@@ -1,7 +1,7 @@
 WORKSPACE_DIR = .
 WORLD ?= warehouse.world
 
-.PHONY: all build ontology sim rviz slam nav clean-sim map-save ui log-ontology
+.PHONY: all build ontology sim rviz slam nav clean-sim map-save ui log-ontology teleop autopilot
 
 all: build clean-sim
 	@echo "Launching simulation and RViz with $(WORLD)..."
@@ -49,3 +49,6 @@ log-ontology:
 
 teleop:
 	bash -c "export TURTLEBOT3_MODEL=burger && source /opt/ros/jazzy/setup.bash && ros2 run turtlebot3_teleop teleop_keyboard --ros-args -r /cmd_vel:=/cmd_vel_teleop"
+
+autopilot:
+	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && ros2 run startover autopilot"
