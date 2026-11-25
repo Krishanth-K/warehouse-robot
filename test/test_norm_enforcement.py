@@ -281,3 +281,35 @@ def test_priority_conflict_resolution_and_derogation_interaction(ontology_node):
         set_norm_conflict(
             node.world, "Yield_To_Human_Norm", "Do_Not_Enter_Restricted_Area_Norm", active=False
         )
+
+
+def test_multi_hop_startup_chaining_and_calculate_new_trajectory_dispatch(ontology_node):
+    """Startup chain progresses Authorization_Required -> System_Startup -> At_Base_Station; Calculate_New_Trajectory is dispatched."""
+    node, _, vetos, _ = ontology_node
+
+    # Cycle 1: Authorization_Required_Sit asserts Authorized_Fact
+    node.situation_callback(String(data="Authorization_Required_Sit"))
+    node.reason_cycle()
+    assert node._last_resolved_sit.name == "Authorization_Required_Sit"
+    assert "Authorized_Fact" in node.asserted_facts
+
+    # Cycle 2: Escalates to System_Startup_Sit and asserts System_Healthy_Fact
+    node.reason_cycle()
+    assert node._last_resolved_sit.name == "System_Startup_Sit"
+    assert "System_Healthy_Fact" in node.asserted_facts
+
+    # Cycle 3: Multi-hop chains Authorization_Required_Sit -> System_Startup_Sit -> At_Base_Station_Sit
+    node.reason_cycle()
+    assert node._last_resolved_sit.name == "At_Base_Station_Sit"
+
+    # Restricted_Zone_Path_Sit dispatches Calculate_New_Trajectory cleanly and asserts veto
+    node.situation_callback(String(data="Restricted_Zone_Path_Sit"))
+    node.reason_cycle()
+    assert "Clear_Path_Established_Fact" in node.asserted_facts
+    assert vetos[-1] is True
+
+    # Leaving Restricted_Zone_Path_Sit clears Clear_Path_Established_Fact for future encounters
+    node.situation_callback(String(data="At_Base_Station_Sit"))
+    node.reason_cycle()
+    assert "Clear_Path_Established_Fact" not in node.asserted_facts
+    assert vetos[-1] is False

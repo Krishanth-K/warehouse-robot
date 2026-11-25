@@ -2,6 +2,8 @@ PKG_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 WORKSPACE_DIR ?= $(if $(wildcard $(PKG_DIR)/../../install/setup.bash),$(abspath $(PKG_DIR)/../..),$(if $(wildcard $(PKG_DIR)/../../src/startover),$(abspath $(PKG_DIR)/../..),.))
 WORLD ?= warehouse.world
 SKIP_TESTS ?= 0
+HEADLESS ?= 0
+HEADLESS_ARG := $(if $(filter 1 true,$(HEADLESS)),headless:=true,headless:=false)
 
 .PHONY: all build ontology test monitor ui ontology-ui sim rviz slam nav clean-sim map-save teleop
 
@@ -44,7 +46,7 @@ clean-sim:
 	killall -9 gz rviz2 parameter_bridge robot_state_publisher ruby python3 2>/dev/null || true
 
 sim: clean-sim
-	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && ros2 launch startover launch_sim.launch.py world:=$(WORKSPACE_DIR)/install/startover/share/startover/worlds/$(WORLD)"
+	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && ros2 launch startover launch_sim.launch.py world:=$(WORKSPACE_DIR)/install/startover/share/startover/worlds/$(WORLD) $(HEADLESS_ARG)"
 
 rviz:
 	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && ros2 launch startover view_robot.launch.py"

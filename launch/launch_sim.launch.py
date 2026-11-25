@@ -4,6 +4,7 @@ from ament_index_python.packages import get_package_share_directory
 
 from launch import LaunchDescription
 from launch.actions import IncludeLaunchDescription, DeclareLaunchArgument, SetEnvironmentVariable, TimerAction
+from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -44,19 +45,30 @@ def generate_launch_description():
     declare_yaw_pose_cmd = DeclareLaunchArgument(
         'yaw_pose', default_value='0.0',
         description='Initial yaw orientation of robot spawn')
+    declare_headless_cmd = DeclareLaunchArgument(
+        'headless', default_value='false',
+        description='Run Gazebo server-only without GUI or RViz when true')
 
     x_pose = LaunchConfiguration('x_pose')
     y_pose = LaunchConfiguration('y_pose')
     z_pose = LaunchConfiguration('z_pose')
     yaw_pose = LaunchConfiguration('yaw_pose')
+    headless = LaunchConfiguration('headless')
 
-    # Include Gazebo Sim
+    # Include Gazebo Sim (GUI by default; server-only when headless:=true)
     world_file = LaunchConfiguration('world')
     gazebo_ros_gz_sim_path = get_package_share_directory('ros_gz_sim')
-    gazebo = IncludeLaunchDescription(
+    gazebo_gui = IncludeLaunchDescription(
         PythonLaunchDescriptionSource([os.path.join(
             gazebo_ros_gz_sim_path, 'launch', 'gz_sim.launch.py')]),
-        launch_arguments={'gz_args': ['-r ', world_file]}.items()
+        launch_arguments={'gz_args': ['-r ', world_file]}.items(),
+        condition=UnlessCondition(headless),
+    )
+    gazebo_headless = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource([os.path.join(
+            gazebo_ros_gz_sim_path, 'launch', 'gz_sim.launch.py')]),
+        launch_arguments={'gz_args': ['-r -s ', world_file]}.items(),
+        condition=IfCondition(headless),
     )
 
     # Include custom Robot State Publisher
@@ -95,11 +107,12 @@ def generate_launch_description():
         output='screen'
     )
 
-    # Include RViz
+    # Include RViz (disabled in headless mode)
     rviz = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(pkg_share, 'launch', 'view_robot.launch.py')
-        )
+        ),
+        condition=UnlessCondition(headless),
     )
 
     # Include Ontology
@@ -129,7 +142,9 @@ def generate_launch_description():
         declare_y_pose_cmd,
         declare_z_pose_cmd,
         declare_yaw_pose_cmd,
-        gazebo,
+        declare_headless_cmd,
+        gazebo_gui,
+        gazebo_headless,
         robot_state_publisher,
         spawn_turtlebot,
         ros_gz_bridge,

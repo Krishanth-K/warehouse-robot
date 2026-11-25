@@ -89,6 +89,7 @@ class OntologyNode(Node):
         self._situation_entry_times: dict = {}
         # Tracks the most recent escalation event for telemetry display.
         self._last_escalation: dict = {}
+        self._last_logged_escalation = None
         # Option A runtime norm lifecycle & enforcement tracking
         self._last_resolved_sit = None
         self._human_prox_active = False
@@ -113,6 +114,7 @@ class OntologyNode(Node):
             "Drive_To_Shelf_Coordinates": self.dispatch_drive_to_shelf,
             "Drive_To_Line_Coordinates": self.dispatch_drive_to_line,
             "Set_Motor_Velocity_0.5": self.dispatch_set_speed_limit,
+            "Calculate_New_Trajectory": self.dispatch_calculate_new_trajectory,
             "Engage_Wheel_Brakes": self.dispatch_engage_brakes,
             "Close_Gripper_Motor": self.dispatch_noop_arm,
             "Open_Gripper_Motor": self.dispatch_noop_arm,
@@ -543,10 +545,18 @@ class OntologyNode(Node):
         active_sit = sits[0]
 
         # ── OWL-driven transitions (fact-based + temporal) ────────────────
-        # _apply_situation_transitions reads nep:succeeds + either
-        # ewhr:requires_fact (immediate, fact-driven) or ewhr:timeout_sec
-        # (timed) from the OWL individual.  No names are hardcoded here.
-        active_sit = self._apply_situation_transitions(active_sit)
+        # Follow chained nep:succeeds transitions (e.g. Authorization_Required_Sit
+        # -> System_Startup_Sit -> At_Base_Station_Sit) until a steady state is reached.
+        visited = set()
+        while active_sit is not None and active_sit.name not in visited:
+            visited.add(active_sit.name)
+            next_sit = self._apply_situation_transitions(active_sit)
+            if next_sit is None or next_sit == active_sit or next_sit.name == active_sit.name:
+                break
+            active_sit = next_sit
+
+        if active_sit.name != "Restricted_Zone_Path_Sit":
+            self.asserted_facts.discard("Clear_Path_Established_Fact")
 
         self.robot.recognizes = [active_sit]
         return active_sit
@@ -720,11 +730,14 @@ class OntologyNode(Node):
             if req_fact_vals:
                 for req_fact in req_fact_vals:
                     if req_fact and req_fact in self.asserted_facts:
-                        self.get_logger().info(
-                            f"[ONTO-ESCALATE] Fact '{req_fact}' asserted → "
-                            f"escalating {sit.name} → {successor.name} "
-                            f"(ewhr:requires_fact read from OWL graph)"
-                        )
+                        key = (sit.name, successor.name, "fact", req_fact)
+                        if key != self._last_logged_escalation:
+                            self.get_logger().info(
+                                f"[ONTO-ESCALATE] Fact '{req_fact}' asserted → "
+                                f"escalating {sit.name} → {successor.name} "
+                                f"(ewhr:requires_fact read from OWL graph)"
+                            )
+                            self._last_logged_escalation = key
                         if successor.name not in self._situation_entry_times:
                             self._situation_entry_times[successor.name] = time.time()
                         self._last_escalation = {
@@ -755,11 +768,14 @@ class OntologyNode(Node):
 
             elapsed = time.time() - entry_time
             if elapsed >= timeout_sec:
-                self.get_logger().warn(
-                    f"[ONTO-ESCALATE] Situation={sit.name} persisted {elapsed:.1f}s "
-                    f">= timeout={timeout_sec}s → escalating to {successor.name} "
-                    f"(ewhr:timeout_sec read from OWL graph)"
-                )
+                key = (sit.name, successor.name, "timeout", None)
+                if key != self._last_logged_escalation:
+                    self.get_logger().warn(
+                        f"[ONTO-ESCALATE] Situation={sit.name} persisted {elapsed:.1f}s "
+                        f">= timeout={timeout_sec}s → escalating to {successor.name} "
+                        f"(ewhr:timeout_sec read from OWL graph)"
+                    )
+                    self._last_logged_escalation = key
                 if successor.name not in self._situation_entry_times:
                     self._situation_entry_times[successor.name] = time.time()
                 self._last_escalation = {
@@ -1033,6 +1049,17 @@ class OntologyNode(Node):
             self.get_logger().warn("[ONTO-VETO] Motion BLOCKED — veto active")
         else:
             self.get_logger().info("[ONTO-VETO] Motion RELEASED — veto cleared")
+
+    def dispatch_calculate_new_trajectory(self):
+        """Halt active Nav2 navigation when entering Restricted_Zone_Path_Sit."""
+        self.get_logger().warn(
+            "[ONTO-EXEC] Situation=Restricted_Zone_Path_Sit → Zone_Avoidance_Plan: "
+            "halting motion and cancelling any active Nav2 goal"
+        )
+        self.cmd_vel_pub.publish(Twist())
+        if self.is_navigating and self.nav_goal_handle:
+            self.nav_client.cancel_goal_async(self.nav_goal_handle)
+        return "SYNC_SUCCESS"
 
     def dispatch_engage_brakes(self):
         self.get_logger().info("Dispatched: Engage_Wheel_Brakes → Publishing zero velocity to hold base stable")
