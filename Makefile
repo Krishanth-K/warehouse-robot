@@ -3,7 +3,7 @@ WORKSPACE_DIR ?= $(if $(wildcard $(PKG_DIR)/../../install/setup.bash),$(abspath 
 WORLD ?= warehouse.world
 SKIP_TESTS ?= 0
 
-.PHONY: all build ontology test sim rviz slam nav clean-sim map-save teleop
+.PHONY: all build ontology test monitor ui ontology-ui sim rviz slam nav clean-sim map-save teleop
 
 all: build clean-sim
 	@echo "Launching simulation and RViz with $(WORLD)..."
@@ -60,3 +60,13 @@ map-save:
 
 teleop:
 	bash -c "export TURTLEBOT3_MODEL=burger && source /opt/ros/jazzy/setup.bash && ros2 run turtlebot3_teleop teleop_keyboard --ros-args -r /cmd_vel:=/cmd_vel_teleop"
+
+ontology-ui:
+	bash -c "source /opt/ros/jazzy/setup.bash && source $(WORKSPACE_DIR)/install/setup.bash && ros2 run startover ontology_ui_server"
+
+monitor:
+	python3 $(PKG_DIR)/scripts/monitor.py
+
+ui:
+	@echo "Opening read-only dashboard at http://localhost:8080..."
+	@xdg-open http://localhost:8080 2>/dev/null || echo "Open http://localhost:8080 in your browser."

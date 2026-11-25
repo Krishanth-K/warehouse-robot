@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>EWHR Ontology Live Monitor (Read-Only)</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111a2e;
+      --border: #22304d;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --purple: #a78bfa;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      padding: 16px;
+      line-height: 1.45;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 16px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      margin-bottom: 14px;
+    }
+    .title { font-size: 1.1rem; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+    .tag {
+      font-size: 0.72rem;
+      font-family: var(--mono);
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .conn { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 0.82rem; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--red); }
+    .dot.ok { background: var(--green); box-shadow: 0 0 8px var(--green); }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      gap: 14px;
+    }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+
+    .col { display: flex; flex-direction: column; gap: 14px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .card h2 {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .kv { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; font-family: var(--mono); font-size: 0.85rem; }
+    .kv .k { color: var(--muted); }
+    .kv .v { font-weight: 600; text-align: right; }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+    .b-green { background: rgba(34, 197, 94, 0.16); color: var(--green); border: 1px solid rgba(34, 197, 94, 0.4); }
+    .b-red { background: rgba(239, 68, 68, 0.16); color: var(--red); border: 1px solid rgba(239, 68, 68, 0.4); }
+    .b-amber { background: rgba(245, 158, 11, 0.16); color: var(--amber); border: 1px solid rgba(245, 158, 11, 0.4); }
+    .b-blue { background: rgba(56, 189, 248, 0.16); color: var(--accent); border: 1px solid rgba(56, 189, 248, 0.4); }
+    .b-muted { background: rgba(148, 163, 184, 0.12); color: var(--muted); border: 1px solid var(--border); }
+
+    .chain {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .hop {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      min-width: 120px;
+    }
+    .hop .lbl { font-size: 0.68rem; color: var(--muted); text-transform: uppercase; }
+    .hop .val { font-family: var(--mono); font-size: 0.82rem; font-weight: 600; margin-top: 2px; }
+    .arrow { color: var(--accent); font-weight: 700; }
+
+    .list { display: flex; flex-direction: column; gap: 7px; }
+    .row-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-family: var(--mono);
+      font-size: 0.8rem;
+    }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .narrative {
+      font-family: var(--mono);
+      font-size: 0.84rem;
+      background: #0f172a;
+      border-left: 3px solid var(--accent);
+      padding: 10px 12px;
+      border-radius: 6px;
+    }
+    .empty { color: var(--muted); font-family: var(--mono); font-size: 0.8rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title">
+      <span>EWHR Ontology Live Monitor</span>
+      <span class="tag">READ-ONLY</span>
+      <span class="tag" id="stageBadge">STAGE -</span>
+    </div>
+    <div class="conn">
+      <span class="dot" id="wsDot"></span>
+      <span id="wsStatus">CONNECTING...</span>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="col">
+      <section class="card" id="robotPanel">
+        <h2>Robot Status <span class="badge b-green" id="vetoBadge">VETO OFF</span></h2>
+        <div class="kv">
+          <span class="k">position (x, y)</span><span class="v" id="odomPos">0.00, 0.00</span>
+          <span class="k">yaw</span><span class="v" id="odomYaw">0.00 rad</span>
+          <span class="k">actual speed</span><span class="v" id="odomSpeed">0.00 m/s</span>
+          <span class="k">cmd_vel</span><span class="v" id="cmdVel">0.00 / 0.00</span>
+          <span class="k">speed_limit</span><span class="v" id="speedLimit">1.50 m/s</span>
+          <span class="k">navigating</span><span class="v" id="navStatus">IDLE</span>
+        </div>
+      </section>
+
+      <section class="card" id="normsPanel">
+        <h2>Norms &amp; Priorities</h2>
+        <div class="list" id="normsList"><span class="empty">Waiting for telemetry...</span></div>
+      </section>
+
+      <section class="card" id="derogationsPanel">
+        <h2>Active Derogations</h2>
+        <div class="list" id="derogationsList"><span class="empty">None</span></div>
+      </section>
+
+      <section class="card" id="escalationPanel">
+        <h2>Situation Timers &amp; Escalation</h2>
+        <div class="list" id="timersList"><span class="empty">No active timers</span></div>
+        <div style="margin-top:8px" id="lastEscalation"><span class="empty">No escalation yet</span></div>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="card" id="chainPanel">
+        <h2>Active Decision Chain <span class="badge b-blue" id="activeSitBadge">None</span></h2>
+        <div class="chain" id="chainFlow">
+          <div class="hop"><div class="lbl">Situation</div><div class="val" id="hopSit">-</div></div>
+          <span class="arrow">&rarr;</span>
+          <div class="hop"><div class="lbl">AgentAction</div><div class="val" id="hopAction">-</div></div>
+          <span class="arrow">&rarr;</span>
+          <div class="hop"><div class="lbl">PlanAction</div><div class="val" id="hopPlanAct">-</div></div>
+          <span class="arrow">&rarr;</span>
+          <div class="hop"><div class="lbl">AgentPlan</div><div class="val" id="hopPlan">-</div></div>
+          <span class="arrow">&rarr;</span>
+          <div class="hop"><div class="lbl">Norm</div><div class="val" id="hopNorm">-</div></div>
+        </div>
+        <div class="list" id="evalActionsList"></div>
+      </section>
+
+      <section class="card" id="conflictsPanel">
+        <h2>Conflict Resolutions</h2>
+        <div class="list" id="conflictsList"><span class="empty">No active norm conflicts</span></div>
+      </section>
+
+      <section class="card" id="factsPanel">
+        <h2>Asserted &amp; Pending Facts</h2>
+        <div class="chips" id="factsList"><span class="empty">None</span></div>
+      </section>
+
+      <section class="card" id="narrativePanel">
+        <h2>Reasoning Narrative</h2>
+        <div class="narrative" id="narrativeBox">Waiting for ontology_node telemetry...</div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const WS_URL = `ws://${location.hostname || 'localhost'}:8081`;
+    const el = (id) => document.getElementById(id);
+
+    function normBadgeClass(state) {
+      const s = String(state || '').toLowerCase();
+      if (s.includes('activated')) return 'b-green';
+      if (s.includes('suspended')) return 'b-red';
+      return 'b-muted';
+    }
+
+    function renderState(msg) {
+      const t = msg.telemetry || {};
+      const odom = msg.odom || {};
+      const cmd = msg.cmd_vel || {};
+      const chain = t.traversal_chain || {};
+      const nav = t.navigation_status || {};
+      const activeSit = t.active_situation || msg.active_situation || 'None';
+
+      el('stageBadge').textContent = `STAGE ${t.stage ?? '-'}`;
+      el('activeSitBadge').textContent = activeSit;
+
+      // Robot
+      el('odomPos').textContent = `${Number(odom.x || 0).toFixed(2)}, ${Number(odom.y || 0).toFixed(2)}`;
+      el('odomYaw').textContent = `${Number(odom.yaw || 0).toFixed(2)} rad`;
+      el('odomSpeed').textContent = `${Number(odom.linear_speed || 0).toFixed(2)} m/s`;
+      el('cmdVel').textContent = `${Number(cmd.linear_x || 0).toFixed(2)} / ${Number(cmd.angular_z || 0).toFixed(2)}`;
+      el('speedLimit').textContent = `${Number(msg.speed_limit ?? 1.5).toFixed(2)} m/s`;
+      el('navStatus').textContent = nav.is_navigating ? `ACTIVE (${nav.waypoints_remaining || 0} wps)` : 'IDLE';
+
+      const veto = Boolean(msg.ontology_veto);
+      const vetoBadge = el('vetoBadge');
+      vetoBadge.textContent = veto ? 'VETO ON' : 'VETO OFF';
+      vetoBadge.className = `badge ${veto ? 'b-red' : 'b-green'}`;
+
+      // Decision Chain
+      el('hopSit').textContent = chain.situation || activeSit || '-';
+      const actions = chain.agent_actions || [];
+      el('hopAction').textContent = actions.length ? actions.join(', ') : (t.dispatched_action || '-');
+      el('hopPlanAct').textContent = chain.plan_action || '-';
+      el('hopPlan').textContent = chain.agent_plan || '-';
+      const normLabel = chain.norm || (chain.agent_plan ? 'implicit (allowed)' : '-');
+      el('hopNorm').innerHTML = `${normLabel} ${chain.agent_plan ? (chain.norm_ok ? '<span class="badge b-green">OK</span>' : '<span class="badge b-red">BLOCKED</span>') : ''}`;
+
+      const evals = t.evaluated_actions || [];
+      el('evalActionsList').innerHTML = evals.map(e => {
+        const cls = e.status === 'DISPATCHED' ? 'b-blue' : (e.status === 'AUTHORIZED' ? 'b-green' : 'b-red');
+        return `<div class="row-item"><span>${e.action_name}</span><span class="badge ${cls}">${e.status}</span></div>`;
+      }).join('');
+
+      // Norms & Priorities
+      const normStates = t.norm_states || {};
+      const normPrios = t.norm_priorities || {};
+      const normNames = Object.keys(normStates).sort();
+      el('normsList').innerHTML = normNames.length
+        ? normNames.map(name => {
+            const st = normStates[name];
+            const prio = normPrios[name] !== undefined ? `p=${normPrios[name]}` : '';
+            return `<div class="row-item"><span>${name} <span style="color:var(--muted)">${prio}</span></span><span class="badge ${normBadgeClass(st)}">${st}</span></div>`;
+          }).join('')
+        : '<span class="empty">Waiting for telemetry...</span>';
+
+      // Derogations
+      const derogs = t.active_derogations || [];
+      el('derogationsList').innerHTML = derogs.length
+        ? derogs.map(d => {
+            const rem = d.remaining_sec != null ? `${d.remaining_sec.toFixed(1)}s` : (d.awaiting_facts || []).join(',');
+            return `<div class="row-item"><span>${d.norm}</span><span class="badge b-amber">suspended (${rem})</span></div>`;
+          }).join('')
+        : '<span class="empty">None</span>';
+
+      // Conflicts
+      const conflicts = t.conflict_resolutions || [];
+      el('conflictsList').innerHTML = conflicts.length
+        ? conflicts.map(c => `<div class="row-item"><span>${c.source}: [${(c.conflicting || []).join(' vs ')}]</span><span class="badge b-blue">winner: ${c.winner} (${c.via})</span></div>`).join('')
+        : '<span class="empty">No active norm conflicts</span>';
+
+      // Timers & Escalation
+      const transitions = t.situation_transitions || {};
+      const tEntries = Object.entries(transitions);
+      el('timersList').innerHTML = tEntries.length
+        ? tEntries.map(([sit, sec]) => `<div class="row-item"><span>${sit}</span><span class="badge b-blue">${Number(sec).toFixed(1)}s</span></div>`).join('')
+        : '<span class="empty">No active timers</span>';
+
+      const esc = t.last_escalation || {};
+      if (esc.from && esc.to) {
+        const reason = esc.trigger === 'timeout' ? `timeout ${esc.elapsed_sec}s/${esc.timeout_sec}s` : `fact: ${esc.fact}`;
+        el('lastEscalation').innerHTML = `<div class="row-item"><span>${esc.from} &rarr; ${esc.to}</span><span class="badge b-amber">${reason}</span></div>`;
+      } else {
+        el('lastEscalation').innerHTML = '<span class="empty">No escalation yet</span>';
+      }
+
+      // Facts
+      const asserted = (t.asserted_facts || []).map(f => `<span class="badge b-green">&#10003; ${f}</span>`);
+      const pending = (t.pending_facts || []).map(f => `<span class="badge b-amber">&hellip; ${f}</span>`);
+      el('factsList').innerHTML = (asserted.length || pending.length)
+        ? asserted.concat(pending).join('')
+        : '<span class="empty">None</span>';
+
+      // Narrative
+      el('narrativeBox').textContent = t.narrative || 'No narrative yet.';
+    }
+
+    function connect() {
+      const ws = new WebSocket(WS_URL);
+      ws.onopen = () => {
+        el('wsDot').classList.add('ok');
+        el('wsStatus').textContent = 'CONNECTED';
+      };
+      ws.onmessage = (ev) => {
+        try {
+          const data = JSON.parse(ev.data);
+          if (data.type === 'state_update') renderState(data);
+        } catch (err) {
+          console.error('Bad WS payload', err);
+        }
+      };
+      ws.onclose = () => {
+        el('wsDot').classList.remove('ok');
+        el('wsStatus').textContent = 'RECONNECTING...';
+        setTimeout(connect, 1500);
+      };
+      ws.onerror = () => ws.close();
+    }
+
+    connect();
+  </script>
+</body>
+</html>
