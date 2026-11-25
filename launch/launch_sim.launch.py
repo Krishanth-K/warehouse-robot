@@ -122,22 +122,6 @@ def generate_launch_description():
         emulate_tty=True
     )
 
-    # Web UI Telemetry Dashboard Server
-    ui_server = Node(
-        package=package_name,
-        executable='ontology_ui_server',
-        output='screen',
-        emulate_tty=True
-    )
-
-    # Human proximity detector (reads robot_coords.yaml humans list)
-    human_detector = Node(
-        package=package_name,
-        executable='human_detector_node',
-        output='screen',
-        emulate_tty=True
-    )
-
     return LaunchDescription([
         gz_resource_path,
         declare_world_cmd,
@@ -152,6 +136,4 @@ def generate_launch_description():
         rviz,
         ontology_launch,
         cmd_vel_filter,
-        ui_server,
-        human_detector,
     ])

@@ -1,8 +1,9 @@
 import sys
 import os
 
-# Hardcoded path to owlready2 to avoid import errors in ROS
-sys.path.append("/home/krish/.pyenv/versions/webots-venv/lib/python3.11/site-packages")
+from startover.venv_utils import ensure_venv_site_packages
+
+ensure_venv_site_packages()
 import owlready2
 from owlready2 import *
 try:
