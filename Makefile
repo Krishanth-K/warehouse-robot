@@ -43,7 +43,11 @@ test:
 
 clean-sim:
 	@echo "Cleaning up any stale simulation processes..."
-	killall -9 gz rviz2 parameter_bridge robot_state_publisher ruby python3 2>/dev/null || true
+	killall -9 gz rviz2 parameter_bridge robot_state_publisher ruby python3 \
+		map_server amcl lifecycle_manager controller_server smoother_server \
+		planner_server route_server behavior_server bt_navigator \
+		waypoint_follower velocity_smoother collision_monitor opennav_docking \
+		async_slam_toolbox_node 2>/dev/null || true
 
 sim: clean-sim
 	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && ros2 launch startover launch_sim.launch.py world:=$(WORKSPACE_DIR)/install/startover/share/startover/worlds/$(WORLD) $(HEADLESS_ARG)"
