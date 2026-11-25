@@ -6,7 +6,25 @@ parameterized `owlready2` SPARQL query over the loaded quadstore.
 """
 
 from dataclasses import dataclass, field
-from typing import Callable, List, Optional
+from typing import Callable, Dict, List, Optional
+
+import owlready2
+
+VALID_NORM_STATES = (
+    "activated",
+    "suspended",
+    "fulfilled",
+    "violated",
+    "expired",
+    "not_applicable",
+)
+
+_NORM_STATES_SPARQL = """
+PREFIX nep: <file://nep#>
+SELECT ?norm ?normState WHERE {
+    ?norm nep:state ?normState .
+}
+"""
 
 _CHAIN_SPARQL_TEMPLATE = """
 PREFIX ewhr: <file://ewhr#>
@@ -157,3 +175,48 @@ def resolve_chains_sparql(
         results.append(chain)
 
     return results
+
+
+def get_norm_states_sparql(world) -> Dict[str, str]:
+    """Query `{norm_name: state_name}` across all norms in `world` via SPARQL."""
+    rows = list(world.sparql(_NORM_STATES_SPARQL))
+    states: Dict[str, str] = {}
+    for norm, norm_state in rows:
+        if norm is not None and norm_state is not None:
+            states[_entity_name(norm)] = _entity_name(norm_state)
+    return states
+
+
+def set_norm_state(world, norm_name: str, state_name: str) -> bool:
+    """Mutate a norm individual's `nep:state` in-memory to `state_name`.
+
+    Returns True if the norm was found and updated, False if `norm_name` or
+    `state_name` is invalid.
+    """
+    normalized_state = state_name.strip().lower()
+    if normalized_state not in VALID_NORM_STATES:
+        return False
+
+    norm_name = norm_name.strip()
+    if not norm_name or any(c in norm_name for c in "*? \t\r\n"):
+        return False
+
+    norm = world.search_one(iri=f"*#{norm_name}")
+    if norm is None:
+        return False
+
+    ewhr_ns = world.get_ontology("file://ewhr#")
+    norm_cls = getattr(ewhr_ns, "Norm", None)
+    if norm_cls is not None and not isinstance(norm, norm_cls):
+        return False
+
+    nep_ns = world.get_ontology("file://nep#")
+    state_ind = getattr(nep_ns, normalized_state, None)
+    if state_ind is None:
+        # `EWHR_integrated_new.owl` declares `file://nep#activated` while other
+        # norm_states live under `file://nep` without `#`; materialize lazily.
+        with nep_ns:
+            state_ind = owlready2.Thing(normalized_state, namespace=nep_ns)
+
+    norm.state = [state_ind]
+    return True

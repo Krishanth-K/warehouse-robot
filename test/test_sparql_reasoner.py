@@ -18,7 +18,11 @@ ensure_venv_site_packages()
 import owlready2  # noqa: E402
 
 from startover.load_ontology import load_ewhr_world  # noqa: E402
-from startover.sparql_reasoner import resolve_chains_sparql  # noqa: E402
+from startover.sparql_reasoner import (  # noqa: E402
+    get_norm_states_sparql,
+    resolve_chains_sparql,
+    set_norm_state,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -301,3 +305,28 @@ def test_edge_inactive_and_multi_norm_plans():
     assert len(no_state) == 1
     assert no_state[0].norm_ok is False
     assert any("missing nep:state" in m for m in logs)
+
+
+def test_get_and_set_norm_states_sparql(ewhr_world):
+    """get_norm_states_sparql reflects runtime set_norm_state mutations immediately."""
+    initial = get_norm_states_sparql(ewhr_world)
+    assert initial["Yield_To_Human_Norm"] == "activated"
+    assert initial["Do_Not_Enter_Restricted_Area_Norm"] == "activated"
+
+    sit = ewhr_world.search_one(iri="*#Human_Proximity_Sit")
+    assert sit is not None
+
+    try:
+        assert set_norm_state(ewhr_world, "Yield_To_Human_Norm", "suspended") is True
+        updated = get_norm_states_sparql(ewhr_world)
+        assert updated["Yield_To_Human_Norm"] == "suspended"
+
+        chains = resolve_chains_sparql(ewhr_world, sit, debug_fn=None)
+        assert len(chains) == 1
+        assert chains[0].norm_ok is False
+
+        assert set_norm_state(ewhr_world, "NonExistent_Norm", "suspended") is False
+        assert set_norm_state(ewhr_world, "Yield_To_Human_Norm", "bogus_state") is False
+    finally:
+        assert set_norm_state(ewhr_world, "Yield_To_Human_Norm", "activated") is True
+        assert get_norm_states_sparql(ewhr_world)["Yield_To_Human_Norm"] == "activated"

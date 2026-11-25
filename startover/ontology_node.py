@@ -17,7 +17,12 @@ from startover.venv_utils import ensure_venv_site_packages
 ensure_venv_site_packages()
 from owlready2 import *
 from startover.load_ontology import load_ewhr_world
-from startover.sparql_reasoner import resolve_chains_sparql
+from startover.sparql_reasoner import (
+    VALID_NORM_STATES,
+    get_norm_states_sparql,
+    resolve_chains_sparql,
+    set_norm_state,
+)
 
 class OntologyNode(Node):
     def __init__(self):
@@ -77,6 +82,14 @@ class OntologyNode(Node):
         self._situation_entry_times: dict = {}
         # Tracks the most recent escalation event for telemetry display.
         self._last_escalation: dict = {}
+        # Option A runtime norm lifecycle & enforcement tracking
+        self._last_resolved_sit = None
+        self._human_prox_active = False
+        self._yield_manual_override = None  # None | state string from /set_norm_state
+        self._enforced_speed_limit = None
+        # Yield_To_Human_Norm defaults to activated in the static OWL rulebook;
+        # start it inactive at runtime until a human approaches (Option A).
+        set_norm_state(self.world, "Yield_To_Human_Norm", "not_applicable")
 
         # 4. Dispatch Table Mapping AgentAction Short Names to local methods
         self.dispatch_table = {
@@ -95,6 +108,9 @@ class OntologyNode(Node):
         self.situation_sub = self.create_subscription(
             String, '/active_situation', self.situation_callback, 10
         )
+        self.norm_state_sub = self.create_subscription(
+            String, '/set_norm_state', self.set_norm_state_callback, 10
+        )
         self.nav_client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
         self.speed_limit_pub = self.create_publisher(Float32, '/speed_limit', 10)
         self.cmd_vel_pub     = self.create_publisher(Twist,   '/cmd_vel_nav', 10)   # goes through filter
@@ -105,6 +121,38 @@ class OntologyNode(Node):
         self.reason_timer = self.create_timer(1.0, self.reason_cycle)
         mode = "SPARQL" if self.use_sparql else "LINEAR_SCAN"
         self.get_logger().info(f"Ontology Node Initialized (reasoner={mode}).")
+
+    def set_norm_state_callback(self, msg):
+        """Handle runtime norm state mutations on `/set_norm_state` ('NormName:state')."""
+        raw = msg.data.strip()
+        if ":" not in raw:
+            self.get_logger().warn(
+                f"[ONTO-NORM] Invalid /set_norm_state payload '{raw}'; expected 'NormName:state'."
+            )
+            return
+
+        norm_name, state_name = [part.strip() for part in raw.split(":", 1)]
+        normalized_state = state_name.lower()
+        if normalized_state not in VALID_NORM_STATES:
+            self.get_logger().warn(
+                f"[ONTO-NORM] Unsupported norm state '{state_name}' for {norm_name}; "
+                f"expected one of {VALID_NORM_STATES}."
+            )
+            return
+
+        if not set_norm_state(self.world, norm_name, normalized_state):
+            self.get_logger().warn(
+                f"[ONTO-NORM] Norm '{norm_name}' not found in ontology."
+            )
+            return
+
+        if norm_name == "Yield_To_Human_Norm":
+            self._yield_manual_override = normalized_state
+
+        self.get_logger().info(
+            f"[ONTO-NORM] {norm_name}.state → {normalized_state} (in-memory OWL updated)"
+        )
+        self._enforce_active_norms(self._last_resolved_sit)
 
     def situation_callback(self, msg):
         name = msg.data.strip()
@@ -161,7 +209,8 @@ class OntologyNode(Node):
                     sit: round(time.time() - entry, 1)
                     for sit, entry in self._situation_entry_times.items()
                 },
-                "last_escalation": self._last_escalation
+                "last_escalation": self._last_escalation,
+                "norm_states": get_norm_states_sparql(self.world),
             }
 
             msg = String()
@@ -196,35 +245,42 @@ class OntologyNode(Node):
         """
         # ── Stage 1: Resolve active Situation from sensor data ─────────────
         active_sit = self._resolve_situation()
-        if not active_sit:
-            self.publish_telemetry(stage=1, narrative="No active situation asserted from sensor world.")
-            return
+        self._last_resolved_sit = active_sit
+        self._sync_contextual_norms()
+        try:
+            if not active_sit:
+                self.publish_telemetry(stage=1, narrative="No active situation asserted from sensor world.")
+                return
 
-        # ── Stage 2–5: Resolve chains (SPARQL or legacy linear scan) ──────
-        if self.use_sparql:
-            chains = resolve_chains_sparql(
-                self.world, active_sit, debug_fn=self.get_logger().info
-            )
-            if not chains:
+            # ── Stage 2–5: Resolve chains (SPARQL or legacy linear scan) ──────
+            if self.use_sparql:
+                chains = resolve_chains_sparql(
+                    self.world, active_sit, debug_fn=self.get_logger().info
+                )
+                if not chains:
+                    self.publish_telemetry(stage=2, situation=active_sit, narrative=f"Situation {active_sit.name} resolved, but triggers no AgentActions.")
+                    return
+                active_actions = [c.action for c in chains]
+                for chain in chains:
+                    self._evaluate_and_dispatch(
+                        active_sit, active_actions, chain.action,
+                        plan_action=chain.plan_action, plan=chain.plan,
+                        norms=chain.norms, norm_ok=chain.norm_ok,
+                        pre_resolved=True,
+                    )
+                return
+
+            active_actions = self._resolve_agent_actions(active_sit)
+            if not active_actions:
                 self.publish_telemetry(stage=2, situation=active_sit, narrative=f"Situation {active_sit.name} resolved, but triggers no AgentActions.")
                 return
-            active_actions = [c.action for c in chains]
-            for chain in chains:
-                self._evaluate_and_dispatch(
-                    active_sit, active_actions, chain.action,
-                    plan_action=chain.plan_action, plan=chain.plan,
-                    norms=chain.norms, norm_ok=chain.norm_ok,
-                    pre_resolved=True,
-                )
-            return
 
-        active_actions = self._resolve_agent_actions(active_sit)
-        if not active_actions:
-            self.publish_telemetry(stage=2, situation=active_sit, narrative=f"Situation {active_sit.name} resolved, but triggers no AgentActions.")
-            return
-
-        for action in active_actions:
-            self._evaluate_and_dispatch(active_sit, active_actions, action, pre_resolved=False)
+            for action in active_actions:
+                self._evaluate_and_dispatch(active_sit, active_actions, action, pre_resolved=False)
+        finally:
+            # Job 2 — Standing inbound reactive enforcement runs every cycle
+            # regardless of whether any new action was dispatched.
+            self._enforce_active_norms(active_sit)
 
     def _evaluate_and_dispatch(
         self, active_sit, active_actions, action,
@@ -309,10 +365,12 @@ class OntologyNode(Node):
 
         This method looks up the corresponding OWL individual in the live in-memory
         graph using an IRI suffix match, then:
+          - Applies OWL-driven situation transitions (`nep:succeeds` + `requires_fact`/`timeout_sec`).
           - Updates `PR2_001.recognizes` to point at the active Situation individual,
             keeping the live ABox consistent with sensor reality.
-          - Resets the speed limit to default (1.5 m/s) if the situation is not
-            `Human_Proximity_Sit`, undoing any earlier speed cap.
+
+        Speed limits are enforced reactively by `_enforce_active_norms()` from
+        live OWL norm states rather than situation flags.
 
         Returns:
             The matching OWL Situation individual, or None if:
@@ -334,18 +392,52 @@ class OntologyNode(Node):
         # (timed) from the OWL individual.  No names are hardcoded here.
         active_sit = self._apply_situation_transitions(active_sit)
 
-        # ── OWL-driven speed cap ──────────────────────────────────
-        # Read ewhr:maintains_speed_cap from the resolved OWL Situation
-        # individual.  Reset speed to default only when the flag is absent
-        # or False — no situation name is referenced.
-        maintains_cap = getattr(active_sit, "maintains_speed_cap", None)
-        if isinstance(maintains_cap, list):
-            maintains_cap = maintains_cap[0] if maintains_cap else None
-        if not maintains_cap:
-            self.reset_speed_limit()
-
         self.robot.recognizes = [active_sit]
         return active_sit
+
+    def _sync_contextual_norms(self):
+        """Option A lifecycle: activate Yield_To_Human_Norm on Human_Proximity_Sit entry."""
+        in_human_prox = (self.active_situation_name == "Human_Proximity_Sit")
+        if in_human_prox and not self._human_prox_active:
+            if self._yield_manual_override != "suspended":
+                set_norm_state(self.world, "Yield_To_Human_Norm", "activated")
+                self.get_logger().info(
+                    "[ONTO-NORM] Human_Proximity_Sit entered → Yield_To_Human_Norm.state → activated"
+                )
+        elif not in_human_prox and self._human_prox_active:
+            # Encounter ended: clear per-encounter override and return norm to inactive
+            self._yield_manual_override = None
+            set_norm_state(self.world, "Yield_To_Human_Norm", "not_applicable")
+            self.get_logger().info(
+                "[ONTO-NORM] Human_Proximity_Sit cleared → Yield_To_Human_Norm.state → not_applicable"
+            )
+        self._human_prox_active = in_human_prox
+
+    def _enforce_active_norms(self, active_sit=None):
+        """Standing inbound enforcement of active OWL norms on ongoing robot behaviour.
+
+        Queries live norm states via SPARQL and enforces:
+        - `Yield_To_Human_Norm == activated` → speed cap `0.5 m/s`
+        - `Yield_To_Human_Norm != activated` → release speed cap (`1.5 m/s`)
+        """
+        norm_states = get_norm_states_sparql(self.world)
+        yield_state = norm_states.get("Yield_To_Human_Norm", "").lower()
+        target_speed = 0.5 if "activated" in yield_state else 1.5
+
+        if target_speed != self._enforced_speed_limit:
+            msg = Float32()
+            msg.data = target_speed
+            self.speed_limit_pub.publish(msg)
+            self._enforced_speed_limit = target_speed
+            self.get_logger().info(
+                f"[ONTO-ENFORCE] Yield_To_Human_Norm={yield_state or 'unknown'} → "
+                f"/speed_limit = {target_speed:.1f} m/s"
+            )
+        else:
+            # Keep latched topic fresh without spamming logs
+            msg = Float32()
+            msg.data = target_speed
+            self.speed_limit_pub.publish(msg)
 
     def _apply_situation_transitions(self, sit):
         """
