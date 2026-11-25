@@ -313,3 +313,31 @@ def test_multi_hop_startup_chaining_and_calculate_new_trajectory_dispatch(ontolo
     node.reason_cycle()
     assert "Clear_Path_Established_Fact" not in node.asserted_facts
     assert vetos[-1] is False
+
+
+def test_drive_to_shelf_waits_for_nav2_and_dispatches_async(ontology_node):
+    """Drive_To_Shelf_Coordinates does not falsely assert Robot_At_Shelf_Fact before Nav2 is ready."""
+    node, _, _, _ = ontology_node
+    sent_goals = []
+
+    node.nav_client.server_is_ready = lambda: False
+    node.situation_callback(String(data="At_Base_Station_Sit"))
+    node.reason_cycle()
+    assert "Robot_At_Shelf_Fact" not in node.asserted_facts
+    assert "Robot_At_Shelf_Fact" not in node.pending_facts
+    assert node.nav2_available is False
+
+    # Once Nav2 becomes ready, next cycle sends the goal as ASYNC_STARTED
+    node.nav_client.server_is_ready = lambda: True
+
+    class _DummyFuture:
+        def add_done_callback(self, cb):
+            pass
+
+    node.nav_client.send_goal_async = lambda goal: sent_goals.append(goal) or _DummyFuture()
+    node.reason_cycle()
+    assert node.nav2_available is True
+    assert node.is_navigating is True
+    assert len(sent_goals) == 1
+    assert "Robot_At_Shelf_Fact" in node.pending_facts
+    assert "Robot_At_Shelf_Fact" not in node.asserted_facts

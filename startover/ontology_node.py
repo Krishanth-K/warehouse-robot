@@ -89,7 +89,7 @@ class OntologyNode(Node):
         self._situation_entry_times: dict = {}
         # Tracks the most recent escalation event for telemetry display.
         self._last_escalation: dict = {}
-        self._last_logged_escalation = None
+        self._logged_escalations: set = set()
         # Option A runtime norm lifecycle & enforcement tracking
         self._last_resolved_sit = None
         self._human_prox_active = False
@@ -731,13 +731,13 @@ class OntologyNode(Node):
                 for req_fact in req_fact_vals:
                     if req_fact and req_fact in self.asserted_facts:
                         key = (sit.name, successor.name, "fact", req_fact)
-                        if key != self._last_logged_escalation:
+                        if key not in self._logged_escalations:
                             self.get_logger().info(
                                 f"[ONTO-ESCALATE] Fact '{req_fact}' asserted → "
                                 f"escalating {sit.name} → {successor.name} "
                                 f"(ewhr:requires_fact read from OWL graph)"
                             )
-                            self._last_logged_escalation = key
+                            self._logged_escalations.add(key)
                         if successor.name not in self._situation_entry_times:
                             self._situation_entry_times[successor.name] = time.time()
                         self._last_escalation = {
@@ -769,13 +769,13 @@ class OntologyNode(Node):
             elapsed = time.time() - entry_time
             if elapsed >= timeout_sec:
                 key = (sit.name, successor.name, "timeout", None)
-                if key != self._last_logged_escalation:
+                if key not in self._logged_escalations:
                     self.get_logger().warn(
                         f"[ONTO-ESCALATE] Situation={sit.name} persisted {elapsed:.1f}s "
                         f">= timeout={timeout_sec}s → escalating to {successor.name} "
                         f"(ewhr:timeout_sec read from OWL graph)"
                     )
-                    self._last_logged_escalation = key
+                    self._logged_escalations.add(key)
                 if successor.name not in self._situation_entry_times:
                     self._situation_entry_times[successor.name] = time.time()
                 self._last_escalation = {
@@ -1005,28 +1005,28 @@ class OntologyNode(Node):
         return "SYNC_SUCCESS"
 
     def dispatch_drive_to_shelf(self):
-        # Dispatch Nav2 goal to shelf coordinates only when Nav2 is ready
-        if not self.nav2_available:
-            self.get_logger().warn("[ONTO-EXEC] Skipping Drive_To_Shelf: Nav2 not yet available.")
-            return "SYNC_SUCCESS"
         shelf_x = self.coords['shelf']['x']
         shelf_y = self.coords['shelf']['y']
-        if not self.is_navigating:
-            self.get_logger().info(f"[ONTO-EXEC] Situation=At_Base_Station_Sit → Dispatching Nav2 Goal to Shelf ({shelf_x}, {shelf_y})")
-            self.send_nav_goal(shelf_x, shelf_y)
-        return "SYNC_SUCCESS"
+        if self.is_navigating:
+            return "ASYNC_STARTED"
+        if self.send_nav_goal(shelf_x, shelf_y):
+            self.get_logger().info(
+                f"[ONTO-EXEC] Situation=At_Base_Station_Sit → Dispatched Nav2 Goal to Shelf ({shelf_x}, {shelf_y})"
+            )
+            return "ASYNC_STARTED"
+        return "RETRY"
 
     def dispatch_drive_to_line(self):
-        # Dispatch Nav2 goal to assembly line coordinates only when Nav2 is ready
-        if not self.nav2_available:
-            self.get_logger().warn("[ONTO-EXEC] Skipping Drive_To_Line: Nav2 not yet available.")
-            return "SYNC_SUCCESS"
         line_x = self.coords['assembly_line']['x']
         line_y = self.coords['assembly_line']['y']
-        if not self.is_navigating:
-            self.get_logger().info(f"[ONTO-EXEC] Situation=Holding_Box_Sit → Dispatching Nav2 Goal to Assembly Line ({line_x}, {line_y})")
-            self.send_nav_goal(line_x, line_y)
-        return "SYNC_SUCCESS"
+        if self.is_navigating:
+            return "ASYNC_STARTED"
+        if self.send_nav_goal(line_x, line_y):
+            self.get_logger().info(
+                f"[ONTO-EXEC] Situation=Holding_Box_Sit → Dispatched Nav2 Goal to Assembly Line ({line_x}, {line_y})"
+            )
+            return "ASYNC_STARTED"
+        return "RETRY"
 
     def dispatch_set_speed_limit(self):
         msg = Float32()
