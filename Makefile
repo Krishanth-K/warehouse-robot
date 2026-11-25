@@ -1,8 +1,9 @@
 PKG_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 WORKSPACE_DIR ?= $(if $(wildcard $(PKG_DIR)/../../install/setup.bash),$(abspath $(PKG_DIR)/../..),$(if $(wildcard $(PKG_DIR)/../../src/startover),$(abspath $(PKG_DIR)/../..),.))
 WORLD ?= warehouse.world
+SKIP_TESTS ?= 0
 
-.PHONY: all build ontology sim rviz slam nav clean-sim map-save teleop
+.PHONY: all build ontology test sim rviz slam nav clean-sim map-save teleop
 
 all: build clean-sim
 	@echo "Launching simulation and RViz with $(WORLD)..."
@@ -22,9 +23,20 @@ ontology:
 
 build: ontology
 	@if [ -d "$(WORKSPACE_DIR)/src/startover" ]; then \
-		cd "$(WORKSPACE_DIR)" && colcon build --packages-select startover --symlink-install; \
+		cd "$(WORKSPACE_DIR)" && bash -c "source /opt/ros/jazzy/setup.bash && colcon build --packages-select startover --symlink-install"; \
 	else \
-		cd "$(WORKSPACE_DIR)" && colcon build --base-paths . turtlebot3 turtlebot3_simulations --symlink-install; \
+		cd "$(WORKSPACE_DIR)" && bash -c "source /opt/ros/jazzy/setup.bash && colcon build --base-paths . turtlebot3 turtlebot3_simulations --symlink-install"; \
+	fi
+	@if [ "$(SKIP_TESTS)" != "1" ]; then \
+		$(MAKE) test; \
+	fi
+
+test:
+	@echo "Running startover test suite..."
+	@if [ -d "$(WORKSPACE_DIR)/src/startover" ]; then \
+		cd "$(WORKSPACE_DIR)" && bash -c "source /opt/ros/jazzy/setup.bash && ([ -f install/setup.bash ] && source install/setup.bash || true) && colcon test --packages-select startover --return-code-on-test-failure --event-handlers console_direct+ && colcon test-result --test-result-base build/startover --verbose"; \
+	else \
+		cd "$(WORKSPACE_DIR)" && bash -c "source /opt/ros/jazzy/setup.bash && ([ -f install/setup.bash ] && source install/setup.bash || true) && colcon test --base-paths . --packages-select startover --return-code-on-test-failure --event-handlers console_direct+ && colcon test-result --test-result-base build/startover --verbose"; \
 	fi
 
 clean-sim:
