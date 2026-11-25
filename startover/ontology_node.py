@@ -87,6 +87,7 @@ class OntologyNode(Node):
         self._human_prox_active = False
         self._yield_manual_override = None  # None | state string from /set_norm_state
         self._enforced_speed_limit = None
+        self._enforced_veto = None
         # Yield_To_Human_Norm defaults to activated in the static OWL rulebook;
         # start it inactive at runtime until a human approaches (Option A).
         set_norm_state(self.world, "Yield_To_Human_Norm", "not_applicable")
@@ -419,6 +420,8 @@ class OntologyNode(Node):
         Queries live norm states via SPARQL and enforces:
         - `Yield_To_Human_Norm == activated` → speed cap `0.5 m/s`
         - `Yield_To_Human_Norm != activated` → release speed cap (`1.5 m/s`)
+        - `Do_Not_Enter_Restricted_Area_Norm == activated` and
+          `Restricted_Zone_Path_Sit` active → `/ontology_veto = True` (otherwise `False`)
         """
         norm_states = get_norm_states_sparql(self.world)
         yield_state = norm_states.get("Yield_To_Human_Norm", "").lower()
@@ -438,6 +441,24 @@ class OntologyNode(Node):
             msg = Float32()
             msg.data = target_speed
             self.speed_limit_pub.publish(msg)
+
+        restricted_state = norm_states.get("Do_Not_Enter_Restricted_Area_Norm", "").lower()
+        sit_name = (
+            active_sit.name
+            if active_sit is not None and hasattr(active_sit, "name")
+            else self.active_situation_name
+        )
+        should_veto = ("activated" in restricted_state) and (
+            sit_name == "Restricted_Zone_Path_Sit"
+        )
+
+        if should_veto != self._enforced_veto:
+            self._set_veto(should_veto)
+            self._enforced_veto = should_veto
+        else:
+            veto_msg = Bool()
+            veto_msg.data = should_veto
+            self.veto_pub.publish(veto_msg)
 
     def _apply_situation_transitions(self, sit):
         """
@@ -477,9 +498,9 @@ class OntologyNode(Node):
 
             # ── Branch A: Fact-driven transition (ewhr:requires_fact) ────────
             req_fact_vals = getattr(sit, "requires_fact", None)
-            if req_fact_vals is not None:
-                if not isinstance(req_fact_vals, list):
-                    req_fact_vals = [req_fact_vals]
+            if not isinstance(req_fact_vals, list):
+                req_fact_vals = [req_fact_vals] if req_fact_vals is not None else []
+            if req_fact_vals:
                 for req_fact in req_fact_vals:
                     if req_fact and req_fact in self.asserted_facts:
                         self.get_logger().info(

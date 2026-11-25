@@ -117,3 +117,44 @@ def test_set_norm_state_activates_speed_cap_without_dispatch(ontology_node):
     node.set_norm_state_callback(String(data="malformed_payload"))
     node.set_norm_state_callback(String(data="Yield_To_Human_Norm:invalid_state"))
     assert get_norm_states_sparql(node.world)["Yield_To_Human_Norm"] == "activated"
+
+
+def test_restricted_zone_veto_matrix_and_norm_toggle(ontology_node):
+    """Veto fires iff Restricted_Zone_Path_Sit is active AND Do_Not_Enter_Restricted_Area_Norm is activated."""
+    node, _, vetos, _ = ontology_node
+
+    # 1. Non-restricted situation + norm activated -> no veto
+    node.situation_callback(String(data="At_Base_Station_Sit"))
+    node.reason_cycle()
+    assert vetos[-1] is False
+
+    # 2. Restricted_Zone_Path_Sit + norm activated -> veto True
+    node.situation_callback(String(data="Restricted_Zone_Path_Sit"))
+    node.reason_cycle()
+    assert vetos[-1] is True
+
+    # 3. Suspend Do_Not_Enter_Restricted_Area_Norm via /set_norm_state -> immediate veto False
+    node.set_norm_state_callback(String(data="Do_Not_Enter_Restricted_Area_Norm:suspended"))
+    assert vetos[-1] is False
+
+    # 4. Re-activate Do_Not_Enter_Restricted_Area_Norm -> immediate veto True
+    node.set_norm_state_callback(String(data="Do_Not_Enter_Restricted_Area_Norm:activated"))
+    assert vetos[-1] is True
+
+    # 5. Leave Restricted_Zone_Path_Sit -> veto False
+    node.situation_callback(String(data="At_Base_Station_Sit"))
+    node.reason_cycle()
+    assert vetos[-1] is False
+
+
+def test_escalated_restricted_zone_triggers_veto(ontology_node):
+    """Timeout escalation from Human_Proximity_Sit -> Restricted_Zone_Path_Sit activates veto."""
+    import time
+    node, _, vetos, _ = ontology_node
+
+    node.situation_callback(String(data="Human_Proximity_Sit"))
+    # Simulate 10s+ elapsed in Human_Proximity_Sit to trigger OWL timeout_sec escalation
+    node._situation_entry_times["Human_Proximity_Sit"] = time.time() - 15.0
+    node.reason_cycle()
+    assert node._last_resolved_sit.name == "Restricted_Zone_Path_Sit"
+    assert vetos[-1] is True
