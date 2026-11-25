@@ -17,10 +17,13 @@ from startover.venv_utils import ensure_venv_site_packages
 ensure_venv_site_packages()
 from owlready2 import *
 from startover.load_ontology import load_ewhr_world
+from startover.sparql_reasoner import resolve_chains_sparql
 
 class OntologyNode(Node):
     def __init__(self):
         super().__init__('ontology_node')
+        self.declare_parameter('use_sparql', True)
+        self.use_sparql = bool(self.get_parameter('use_sparql').value)
 
         # 1. Load the Ontology using our helper
         self.get_logger().info("Loading ontology...")
@@ -100,7 +103,8 @@ class OntologyNode(Node):
 
         # 6. Traversal Cycle Timer (Every 1 second for dynamic fast reasoning)
         self.reason_timer = self.create_timer(1.0, self.reason_cycle)
-        self.get_logger().info("Ontology Node Graph Traversal + Dispatcher Initialized.")
+        mode = "SPARQL" if self.use_sparql else "LINEAR_SCAN"
+        self.get_logger().info(f"Ontology Node Initialized (reasoner={mode}).")
 
     def situation_callback(self, msg):
         name = msg.data.strip()
@@ -196,72 +200,99 @@ class OntologyNode(Node):
             self.publish_telemetry(stage=1, narrative="No active situation asserted from sensor world.")
             return
 
-        # ── Stage 2: Find AgentActions triggered by this Situation ─────────
+        # ── Stage 2–5: Resolve chains (SPARQL or legacy linear scan) ──────
+        if self.use_sparql:
+            chains = resolve_chains_sparql(
+                self.world, active_sit, debug_fn=self.get_logger().info
+            )
+            if not chains:
+                self.publish_telemetry(stage=2, situation=active_sit, narrative=f"Situation {active_sit.name} resolved, but triggers no AgentActions.")
+                return
+            active_actions = [c.action for c in chains]
+            for chain in chains:
+                self._evaluate_and_dispatch(
+                    active_sit, active_actions, chain.action,
+                    plan_action=chain.plan_action, plan=chain.plan,
+                    norms=chain.norms, norm_ok=chain.norm_ok,
+                    pre_resolved=True,
+                )
+            return
+
         active_actions = self._resolve_agent_actions(active_sit)
         if not active_actions:
             self.publish_telemetry(stage=2, situation=active_sit, narrative=f"Situation {active_sit.name} resolved, but triggers no AgentActions.")
             return
 
-        # ── Stage 3–5: Walk the chain per action and dispatch if authorised ─
         for action in active_actions:
+            self._evaluate_and_dispatch(active_sit, active_actions, action, pre_resolved=False)
 
-            # Stage 3a: Skip one-shot actions whose facts are already asserted
-            is_one_shot, est_facts, already_asserted = self._check_one_shot(action)
-            if is_one_shot and already_asserted:
-                self.publish_telemetry(stage=3, situation=active_sit, active_actions=active_actions, narrative=f"Action {action.name} is one-shot and already asserted.")
-                continue
+    def _evaluate_and_dispatch(
+        self, active_sit, active_actions, action,
+        plan_action=None, plan=None, norms=None, norm_ok=False, pre_resolved=False,
+    ):
+        """Evaluate Stage 3a–5 checks and dispatch an authorized AgentAction."""
+        # Stage 3a: Skip one-shot actions whose facts are already asserted
+        is_one_shot, est_facts, already_asserted = self._check_one_shot(action)
+        if is_one_shot and already_asserted:
+            self.publish_telemetry(stage=3, situation=active_sit, active_actions=active_actions, narrative=f"Action {action.name} is one-shot and already asserted.")
+            return
 
-            # Stage 3b: Resolve PlanAction (inverse lookup: is_implemented_by⁻¹)
+        if not pre_resolved:
             plan_action = self._resolve_plan_action(action)
-            if not plan_action:
-                self.publish_telemetry(stage=3, situation=active_sit, active_actions=active_actions, narrative=f"Action {action.name} has no implementing PlanAction.")
-                continue
+        if not plan_action:
+            if pre_resolved:
+                self.get_logger().warn(f"No PlanAction implements AgentAction {action.name}")
+            self.publish_telemetry(stage=3, situation=active_sit, active_actions=active_actions, narrative=f"Action {action.name} has no implementing PlanAction.")
+            return
 
-            # Stage 4: Resolve AgentPlan (inverse lookup: contains⁻¹)
+        if not pre_resolved:
             plan = self._resolve_agent_plan(plan_action)
-            if not plan:
-                self.publish_telemetry(stage=4, situation=active_sit, active_actions=active_actions, plan_action=plan_action, narrative=f"PlanAction {plan_action.name} is not contained in any AgentPlan.")
-                continue
+        if not plan:
+            if pre_resolved:
+                self.get_logger().warn(f"No AgentPlan contains PlanAction {plan_action.name}")
+            self.publish_telemetry(stage=4, situation=active_sit, active_actions=active_actions, plan_action=plan_action, narrative=f"PlanAction {plan_action.name} is not contained in any AgentPlan.")
+            return
 
-            # Stage 5: Verify Norm activation — ethical gate before dispatch
+        if not pre_resolved:
             norms, norm_ok = self._verify_norm(plan)
-            first_norm = norms[0] if norms else None
-            if not norm_ok:
-                self.get_logger().warn(
-                    f"Plan {plan.name} satisfies inactive Norm. Blocking action {action.name}."
-                )
-                self.publish_telemetry(
-                    stage=5, situation=active_sit, active_actions=active_actions,
-                    plan_action=plan_action, plan=plan, norm=first_norm, norm_ok=False,
-                    narrative=f"Plan {plan.name} satisfies inactive Norm. Action {action.name} blocked by ethical gate."
-                )
-                continue
-
-            # ── Dispatch ───────────────────────────────────────────────────
-            norm_names = ", ".join([n.name for n in norms if hasattr(n, 'name') and n is not None])
-            self.get_logger().info(
-                f"[ONTO] Situation={active_sit.name} → Plan={plan.name} "
-                f"→ Action={action.name} → Norm={norm_names} (activated)"
+        norms = norms or []
+        first_norm = norms[0] if norms else None
+        if not norm_ok:
+            self.get_logger().warn(
+                f"Plan {plan.name} satisfies inactive Norm. Blocking action {action.name}."
             )
-
-            status = self.dispatch_action(action.name)
-
-            if status == "SYNC_SUCCESS":
-                for fact in est_facts:
-                    if fact:
-                        self.asserted_facts.add(fact.name)
-                        self.get_logger().info(f"[ONTO] Fact={fact.name} asserted into live graph.")
-            elif status == "ASYNC_STARTED":
-                for fact in est_facts:
-                    if fact:
-                        self.pending_facts.add(fact.name)
-
             self.publish_telemetry(
                 stage=5, situation=active_sit, active_actions=active_actions,
-                plan_action=plan_action, plan=plan, norm=first_norm, norm_ok=True,
-                dispatched_action=action.name,
-                narrative=f"Successfully traversed ontology graph and dispatched action {action.name} under norm authorization."
+                plan_action=plan_action, plan=plan, norm=first_norm, norm_ok=False,
+                narrative=f"Plan {plan.name} satisfies inactive Norm. Action {action.name} blocked by ethical gate."
             )
+            return
+
+        # ── Dispatch ───────────────────────────────────────────────────
+        norm_names = ", ".join([n.name for n in norms if hasattr(n, 'name') and n is not None])
+        self.get_logger().info(
+            f"[ONTO] Situation={active_sit.name} → Plan={plan.name} "
+            f"→ Action={action.name} → Norm={norm_names} (activated)"
+        )
+
+        status = self.dispatch_action(action.name)
+
+        if status == "SYNC_SUCCESS":
+            for fact in est_facts:
+                if fact:
+                    self.asserted_facts.add(fact.name)
+                    self.get_logger().info(f"[ONTO] Fact={fact.name} asserted into live graph.")
+        elif status == "ASYNC_STARTED":
+            for fact in est_facts:
+                if fact:
+                    self.pending_facts.add(fact.name)
+
+        self.publish_telemetry(
+            stage=5, situation=active_sit, active_actions=active_actions,
+            plan_action=plan_action, plan=plan, norm=first_norm, norm_ok=True,
+            dispatched_action=action.name,
+            narrative=f"Successfully traversed ontology graph and dispatched action {action.name} under norm authorization."
+        )
 
     # ═══════════════════════════════════════════════════════════════════════
     # Private Pipeline Stage Methods
