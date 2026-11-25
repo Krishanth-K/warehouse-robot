@@ -20,10 +20,14 @@ from startover.load_ontology import load_ewhr_world
 from startover.sparql_reasoner import (
     VALID_NORM_STATES,
     clear_in_memory_derogation,
+    ensure_norm_priorities_in_world,
+    get_norm_priorities_sparql,
     get_norm_states_sparql,
     record_in_memory_derogation,
     resolve_action_derogations_sparql,
     resolve_chains_sparql,
+    resolve_norm_conflicts_sparql,
+    set_norm_priority,
     set_norm_state,
 )
 
@@ -93,9 +97,14 @@ class OntologyNode(Node):
         self._enforced_veto = None
         # Runtime derogations: norm_name -> {"expires_at", "restore_state", "duration_sec", "trigger_facts"}
         self._active_derogations: dict = {}
+        self._suppressed_norms: set = set()
+        self._last_conflict_resolutions: list = []
         # Yield_To_Human_Norm defaults to activated in the static OWL rulebook;
         # start it inactive at runtime until a human approaches (Option A).
         set_norm_state(self.world, "Yield_To_Human_Norm", "not_applicable")
+        # TODO(M0-MIGRATION): Remove runtime priority seeding once ewhr:priority
+        # is added directly to M1/M0 OWL files (see docs/norm_derogation_priority_decisions.md).
+        ensure_norm_priorities_in_world(self.world)
 
         # 4. Dispatch Table Mapping AgentAction Short Names to local methods
         self.dispatch_table = {
@@ -119,6 +128,9 @@ class OntologyNode(Node):
         )
         self.derogate_sub = self.create_subscription(
             String, '/derogate_norm', self.derogate_norm_callback, 10
+        )
+        self.norm_priority_sub = self.create_subscription(
+            String, '/set_norm_priority', self.set_norm_priority_callback, 10
         )
         self.nav_client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
         self.speed_limit_pub = self.create_publisher(Float32, '/speed_limit', 10)
@@ -164,6 +176,37 @@ class OntologyNode(Node):
         self.get_logger().info(
             f"[ONTO-NORM] {norm_name}.state → {normalized_state} (in-memory OWL updated)"
         )
+        self._refresh_conflict_resolutions()
+        self._enforce_active_norms(self._last_resolved_sit)
+
+    def set_norm_priority_callback(self, msg):
+        """Handle runtime norm priority mutations on `/set_norm_priority` ('NormName:int')."""
+        raw = msg.data.strip()
+        if ":" not in raw:
+            self.get_logger().warn(
+                f"[ONTO-PRIORITY] Invalid /set_norm_priority payload '{raw}'; expected 'NormName:int'."
+            )
+            return
+
+        norm_name, weight_raw = [part.strip() for part in raw.split(":", 1)]
+        try:
+            weight = int(weight_raw)
+        except ValueError:
+            self.get_logger().warn(
+                f"[ONTO-PRIORITY] Non-integer priority '{weight_raw}' for {norm_name}."
+            )
+            return
+
+        if not set_norm_priority(self.world, norm_name, weight):
+            self.get_logger().warn(
+                f"[ONTO-PRIORITY] Norm '{norm_name}' not found in ontology."
+            )
+            return
+
+        self.get_logger().info(
+            f"[ONTO-PRIORITY] {norm_name}.priority → {weight} (in-memory OWL updated)"
+        )
+        self._refresh_conflict_resolutions()
         self._enforce_active_norms(self._last_resolved_sit)
 
     def derogate_norm_callback(self, msg):
@@ -226,6 +269,7 @@ class OntologyNode(Node):
         self.get_logger().warn(
             f"[ONTO-DEROGATE] Temporarily suspended {norm_name} ({detail}; restore={prior_state})"
         )
+        self._refresh_conflict_resolutions()
         self._enforce_active_norms(self._last_resolved_sit)
         return True
 
@@ -286,6 +330,8 @@ class OntologyNode(Node):
                 },
                 "last_escalation": self._last_escalation,
                 "norm_states": get_norm_states_sparql(self.world),
+                "norm_priorities": get_norm_priorities_sparql(self.world),
+                "conflict_resolutions": self._last_conflict_resolutions,
                 "active_derogations": [
                     {
                         "norm": norm_name,
@@ -336,6 +382,7 @@ class OntologyNode(Node):
         active_sit = self._resolve_situation()
         self._last_resolved_sit = active_sit
         self._sync_contextual_norms()
+        self._refresh_conflict_resolutions()
         try:
             if not active_sit:
                 self.publish_telemetry(stage=1, narrative="No active situation asserted from sensor world.")
@@ -410,6 +457,22 @@ class OntologyNode(Node):
                 stage=5, situation=active_sit, active_actions=active_actions,
                 plan_action=plan_action, plan=plan, norm=first_norm, norm_ok=False,
                 narrative=f"Plan {plan.name} satisfies inactive Norm. Action {action.name} blocked by ethical gate."
+            )
+            return
+
+        suppressed_here = [
+            n.name for n in norms
+            if n is not None and hasattr(n, 'name') and n.name in self._suppressed_norms
+        ]
+        if suppressed_here:
+            self.get_logger().warn(
+                f"[ONTO-PRIORITY] Norm(s) {suppressed_here} suppressed by higher-priority conflict resolution. "
+                f"Blocking action {action.name}."
+            )
+            self.publish_telemetry(
+                stage=5, situation=active_sit, active_actions=active_actions,
+                plan_action=plan_action, plan=plan, norm=first_norm, norm_ok=False,
+                narrative=f"Action {action.name} blocked: norm(s) {suppressed_here} overridden by higher-priority norm."
             )
             return
 
@@ -553,18 +616,32 @@ class OntologyNode(Node):
                 f"[ONTO-DEROGATE] Reinstated {norm_name} → {target_state} (reason={reason})"
             )
 
+    def _refresh_conflict_resolutions(self):
+        """Evaluate active norm conflicts using OWL dilemmas, conflicts_with, and priority."""
+        suppressed, resolutions = resolve_norm_conflicts_sparql(self.world)
+        self._suppressed_norms = suppressed
+        self._last_conflict_resolutions = resolutions
+        for res in resolutions:
+            self.get_logger().warn(
+                f"[ONTO-PRIORITY] Conflict ({res['source']}): {res['conflicting']} "
+                f"→ winner={res['winner']}, suppressed={res['suppressed']} (via={res['via']})"
+            )
+
     def _enforce_active_norms(self, active_sit=None):
         """Standing inbound enforcement of active OWL norms on ongoing robot behaviour.
 
         Queries live norm states via SPARQL and enforces:
-        - `Yield_To_Human_Norm == activated` → speed cap `0.5 m/s`
-        - `Yield_To_Human_Norm != activated` → release speed cap (`1.5 m/s`)
-        - `Do_Not_Enter_Restricted_Area_Norm == activated` and
+        - `Yield_To_Human_Norm == activated` (and not conflict-suppressed) → speed cap `0.5 m/s`
+        - Otherwise → release speed cap (`1.5 m/s`)
+        - `Do_Not_Enter_Restricted_Area_Norm == activated` (and not suppressed) and
           `Restricted_Zone_Path_Sit` active → `/ontology_veto = True` (otherwise `False`)
         """
         norm_states = get_norm_states_sparql(self.world)
         yield_state = norm_states.get("Yield_To_Human_Norm", "").lower()
-        target_speed = 0.5 if "activated" in yield_state else 1.5
+        yield_active = ("activated" in yield_state) and (
+            "Yield_To_Human_Norm" not in self._suppressed_norms
+        )
+        target_speed = 0.5 if yield_active else 1.5
 
         if target_speed != self._enforced_speed_limit:
             msg = Float32()
@@ -587,9 +664,10 @@ class OntologyNode(Node):
             if active_sit is not None and hasattr(active_sit, "name")
             else self.active_situation_name
         )
-        should_veto = ("activated" in restricted_state) and (
-            sit_name == "Restricted_Zone_Path_Sit"
+        restricted_active = ("activated" in restricted_state) and (
+            "Do_Not_Enter_Restricted_Area_Norm" not in self._suppressed_norms
         )
+        should_veto = restricted_active and (sit_name == "Restricted_Zone_Path_Sit")
 
         if should_veto != self._enforced_veto:
             self._set_veto(should_veto)

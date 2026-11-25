@@ -20,10 +20,14 @@ import owlready2  # noqa: E402
 from startover.load_ontology import load_ewhr_world  # noqa: E402
 from startover.sparql_reasoner import (  # noqa: E402
     clear_in_memory_derogation,
+    ensure_norm_priorities_in_world,
+    get_norm_priorities_sparql,
     get_norm_states_sparql,
     record_in_memory_derogation,
     resolve_action_derogations_sparql,
     resolve_chains_sparql,
+    resolve_norm_conflicts_sparql,
+    set_norm_priority,
     set_norm_state,
 )
 
@@ -366,3 +370,79 @@ def test_resolve_action_derogations_and_in_memory_record(ewhr_world):
     assert ewhr_world.search_one(iri="*#Runtime_Derogation_Yield_To_Human_Norm") is not None
     clear_in_memory_derogation(ewhr_world, "Yield_To_Human_Norm")
     assert ewhr_world.search_one(iri="*#Runtime_Derogation_Yield_To_Human_Norm") is None
+
+
+def test_priority_seeding_and_conflict_resolution_sparql():
+    """Verify in-memory priority seeding, dilemma mitigation, and conflicts_with resolution."""
+    w, ewhr, nep = _build_synthetic_world()
+    with nep:
+        activated = nep.NormState("activated")
+        suspended = nep.NormState("suspended")
+        n_high = nep.Norm("Norm_High", state=[activated])
+        n_low = nep.Norm("Norm_Low", state=[activated])
+        n_idle = nep.Norm("Norm_Idle", state=[suspended])
+
+        class EthicalDilemma(owlready2.Thing):
+            pass
+
+        class DilemmaMitigationPrinciple(owlready2.Thing):
+            pass
+
+        class caused_by(owlready2.ObjectProperty):
+            domain = [EthicalDilemma]
+            range = [nep.Norm]
+
+        class ranks_preferred_norm(owlready2.ObjectProperty):
+            domain = [DilemmaMitigationPrinciple]
+            range = [nep.Norm]
+
+        class conflicts_with(owlready2.ObjectProperty):
+            domain = [nep.Norm]
+            range = [nep.Norm]
+
+    # Case 1: EthicalDilemma + DilemmaMitigationPrinciple picks preferred norm
+    with ewhr:
+        EthicalDilemma("Test_Dilemma", caused_by=[n_high, n_low])
+        DilemmaMitigationPrinciple("Prefer_Low", ranks_preferred_norm=[n_low])
+
+    suppressed, resolutions = resolve_norm_conflicts_sparql(w)
+    assert suppressed == {"Norm_High"}
+    assert resolutions[0]["winner"] == "Norm_Low"
+    assert resolutions[0]["via"] == "mitigation_principle"
+
+    # Case 2: Remove mitigation principle -> numeric priority breaks tie; flipping priority flips winner
+    owlready2.destroy_entity(ewhr.Prefer_Low)
+    with ewhr:
+        class Norm(owlready2.Thing):
+            pass
+    # Seed priorities directly via set_norm_priority
+    n_high.is_a.append(ewhr.Norm)
+    n_low.is_a.append(ewhr.Norm)
+    assert set_norm_priority(w, "Norm_High", 90) is True
+    assert set_norm_priority(w, "Norm_Low", 50) is True
+    assert get_norm_priorities_sparql(w) == {"Norm_High": 90, "Norm_Low": 50}
+
+    suppressed, resolutions = resolve_norm_conflicts_sparql(w)
+    assert suppressed == {"Norm_Low"}
+    assert resolutions[0]["winner"] == "Norm_High"
+    assert resolutions[0]["via"] == "priority"
+
+    assert set_norm_priority(w, "Norm_Low", 120) is True
+    suppressed, _ = resolve_norm_conflicts_sparql(w)
+    assert suppressed == {"Norm_High"}
+
+    # Case 3: conflicts_with between Norm_Low (activated) and Norm_Idle (suspended) -> no conflict
+    n_low.conflicts_with = [n_idle]
+    owlready2.destroy_entity(ewhr.Test_Dilemma)
+    suppressed, resolutions = resolve_norm_conflicts_sparql(w)
+    assert suppressed == set()
+    assert resolutions == []
+
+    # Activate Norm_Idle with higher priority -> Norm_Idle wins
+    n_idle.is_a.append(ewhr.Norm)
+    n_idle.state = [activated]
+    assert set_norm_priority(w, "Norm_Idle", 200) is True
+    suppressed, resolutions = resolve_norm_conflicts_sparql(w)
+    assert suppressed == {"Norm_Low"}
+    assert resolutions[0]["source"] == "conflicts_with"
+    assert resolutions[0]["winner"] == "Norm_Idle"
