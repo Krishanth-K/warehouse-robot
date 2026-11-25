@@ -19,7 +19,10 @@ from owlready2 import *
 from startover.load_ontology import load_ewhr_world
 from startover.sparql_reasoner import (
     VALID_NORM_STATES,
+    clear_in_memory_derogation,
     get_norm_states_sparql,
+    record_in_memory_derogation,
+    resolve_action_derogations_sparql,
     resolve_chains_sparql,
     set_norm_state,
 )
@@ -88,6 +91,8 @@ class OntologyNode(Node):
         self._yield_manual_override = None  # None | state string from /set_norm_state
         self._enforced_speed_limit = None
         self._enforced_veto = None
+        # Runtime derogations: norm_name -> {"expires_at", "restore_state", "duration_sec", "trigger_facts"}
+        self._active_derogations: dict = {}
         # Yield_To_Human_Norm defaults to activated in the static OWL rulebook;
         # start it inactive at runtime until a human approaches (Option A).
         set_norm_state(self.world, "Yield_To_Human_Norm", "not_applicable")
@@ -111,6 +116,9 @@ class OntologyNode(Node):
         )
         self.norm_state_sub = self.create_subscription(
             String, '/set_norm_state', self.set_norm_state_callback, 10
+        )
+        self.derogate_sub = self.create_subscription(
+            String, '/derogate_norm', self.derogate_norm_callback, 10
         )
         self.nav_client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
         self.speed_limit_pub = self.create_publisher(Float32, '/speed_limit', 10)
@@ -149,11 +157,77 @@ class OntologyNode(Node):
 
         if norm_name == "Yield_To_Human_Norm":
             self._yield_manual_override = normalized_state
+        if normalized_state != "suspended":
+            self._active_derogations.pop(norm_name, None)
+            clear_in_memory_derogation(self.world, norm_name)
 
         self.get_logger().info(
             f"[ONTO-NORM] {norm_name}.state → {normalized_state} (in-memory OWL updated)"
         )
         self._enforce_active_norms(self._last_resolved_sit)
+
+    def derogate_norm_callback(self, msg):
+        """Handle timed derogation requests on `/derogate_norm` ('NormName:duration_sec')."""
+        raw = msg.data.strip()
+        if ":" not in raw:
+            self.get_logger().warn(
+                f"[ONTO-DEROGATE] Invalid /derogate_norm payload '{raw}'; expected 'NormName:duration_sec'."
+            )
+            return
+
+        norm_name, duration_raw = [part.strip() for part in raw.split(":", 1)]
+        try:
+            duration_sec = float(duration_raw)
+        except ValueError:
+            self.get_logger().warn(
+                f"[ONTO-DEROGATE] Non-numeric duration '{duration_raw}' for {norm_name}."
+            )
+            return
+
+        if duration_sec <= 0.0:
+            self.get_logger().warn(
+                f"[ONTO-DEROGATE] Duration must be > 0s for {norm_name} (got {duration_sec})."
+            )
+            return
+
+        self.derogate_norm(norm_name, duration_sec=duration_sec)
+
+    def derogate_norm(self, norm_name: str, duration_sec: float = None, trigger_facts=None) -> bool:
+        """Temporarily suspend `norm_name` in-memory for `duration_sec` or until `trigger_facts`."""
+        norm_states = get_norm_states_sparql(self.world)
+        if norm_name not in norm_states:
+            self.get_logger().warn(
+                f"[ONTO-DEROGATE] Norm '{norm_name}' not found in ontology."
+            )
+            return False
+
+        existing = self._active_derogations.get(norm_name)
+        prior_state = existing["restore_state"] if existing else norm_states[norm_name]
+        if prior_state == "suspended":
+            prior_state = "activated"
+
+        if not set_norm_state(self.world, norm_name, "suspended"):
+            return False
+
+        record_in_memory_derogation(self.world, norm_name)
+        if norm_name == "Yield_To_Human_Norm":
+            self._yield_manual_override = "suspended"
+
+        expires_at = (time.time() + duration_sec) if duration_sec is not None else None
+        triggers = set(trigger_facts) if trigger_facts else set()
+        self._active_derogations[norm_name] = {
+            "expires_at": expires_at,
+            "restore_state": prior_state,
+            "duration_sec": duration_sec,
+            "trigger_facts": triggers,
+        }
+
+        detail = f"{duration_sec:.1f}s" if duration_sec is not None else f"facts={sorted(triggers)}"
+        self.get_logger().warn(
+            f"[ONTO-DEROGATE] Temporarily suspended {norm_name} ({detail}; restore={prior_state})"
+        )
+        self._enforce_active_norms(self._last_resolved_sit)
+        return True
 
     def situation_callback(self, msg):
         name = msg.data.strip()
@@ -212,6 +286,19 @@ class OntologyNode(Node):
                 },
                 "last_escalation": self._last_escalation,
                 "norm_states": get_norm_states_sparql(self.world),
+                "active_derogations": [
+                    {
+                        "norm": norm_name,
+                        "remaining_sec": (
+                            round(max(0.0, entry["expires_at"] - time.time()), 2)
+                            if entry["expires_at"] is not None
+                            else None
+                        ),
+                        "restore_state": entry["restore_state"],
+                        "awaiting_facts": sorted(entry["trigger_facts"]),
+                    }
+                    for norm_name, entry in self._active_derogations.items()
+                ],
             }
 
             msg = String()
@@ -245,6 +332,7 @@ class OntologyNode(Node):
         direct ontology path from a Situation to a Plan.
         """
         # ── Stage 1: Resolve active Situation from sensor data ─────────────
+        self._check_derogation_reinstatement()
         active_sit = self._resolve_situation()
         self._last_resolved_sit = active_sit
         self._sync_contextual_norms()
@@ -334,11 +422,15 @@ class OntologyNode(Node):
 
         status = self.dispatch_action(action.name)
 
+        if status in ("SYNC_SUCCESS", "ASYNC_STARTED"):
+            self._process_action_derogations(action, est_facts)
+
         if status == "SYNC_SUCCESS":
             for fact in est_facts:
                 if fact:
                     self.asserted_facts.add(fact.name)
                     self.get_logger().info(f"[ONTO] Fact={fact.name} asserted into live graph.")
+            self._check_derogation_reinstatement()
         elif status == "ASYNC_STARTED":
             for fact in est_facts:
                 if fact:
@@ -399,6 +491,9 @@ class OntologyNode(Node):
     def _sync_contextual_norms(self):
         """Option A lifecycle: activate Yield_To_Human_Norm on Human_Proximity_Sit entry."""
         in_human_prox = (self.active_situation_name == "Human_Proximity_Sit")
+        if "Yield_To_Human_Norm" in self._active_derogations:
+            self._human_prox_active = in_human_prox
+            return
         if in_human_prox and not self._human_prox_active:
             if self._yield_manual_override != "suspended":
                 set_norm_state(self.world, "Yield_To_Human_Norm", "activated")
@@ -413,6 +508,50 @@ class OntologyNode(Node):
                 "[ONTO-NORM] Human_Proximity_Sit cleared → Yield_To_Human_Norm.state → not_applicable"
             )
         self._human_prox_active = in_human_prox
+
+    def _process_action_derogations(self, action, est_facts):
+        """Activate any OWL `nep:Derogation` linked from `action` via `nep:activates`."""
+        pairs = resolve_action_derogations_sparql(self.world, action)
+        if not pairs:
+            return
+        trigger_names = {f.name for f in est_facts if f is not None and hasattr(f, "name")}
+        for _, norm in pairs:
+            norm_name = getattr(norm, "name", None)
+            if not norm_name:
+                continue
+            if trigger_names:
+                self.derogate_norm(norm_name, duration_sec=None, trigger_facts=trigger_names)
+
+    def _check_derogation_reinstatement(self):
+        """Reinstate any norm whose timed derogation expired or trigger fact was asserted."""
+        if not self._active_derogations:
+            return
+
+        now = time.time()
+        to_reinstate = []
+        for norm_name, entry in self._active_derogations.items():
+            expired = entry["expires_at"] is not None and now >= entry["expires_at"]
+            fact_met = bool(entry["trigger_facts"] and (entry["trigger_facts"] & self.asserted_facts))
+            if expired or fact_met:
+                to_reinstate.append((norm_name, entry, "expired" if expired else "fact"))
+
+        for norm_name, entry, reason in to_reinstate:
+            self._active_derogations.pop(norm_name, None)
+            clear_in_memory_derogation(self.world, norm_name)
+            if norm_name == "Yield_To_Human_Norm":
+                self._yield_manual_override = None
+                target_state = (
+                    "activated"
+                    if self.active_situation_name == "Human_Proximity_Sit"
+                    else "not_applicable"
+                )
+            else:
+                target_state = entry["restore_state"]
+
+            set_norm_state(self.world, norm_name, target_state)
+            self.get_logger().info(
+                f"[ONTO-DEROGATE] Reinstated {norm_name} → {target_state} (reason={reason})"
+            )
 
     def _enforce_active_norms(self, active_sit=None):
         """Standing inbound enforcement of active OWL norms on ongoing robot behaviour.
@@ -899,6 +1038,7 @@ class OntologyNode(Node):
             for fact_name in self.pending_facts:
                 self.asserted_facts.add(fact_name)
                 self.get_logger().info(f"[ONTO] Fact={fact_name} asserted into live graph upon Nav completion.")
+            self._check_derogation_reinstatement()
 
             self.get_logger().info("Navigation goal reached successfully under ontology guidance.")
         else:

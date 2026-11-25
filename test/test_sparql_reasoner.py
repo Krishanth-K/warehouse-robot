@@ -19,7 +19,10 @@ import owlready2  # noqa: E402
 
 from startover.load_ontology import load_ewhr_world  # noqa: E402
 from startover.sparql_reasoner import (  # noqa: E402
+    clear_in_memory_derogation,
     get_norm_states_sparql,
+    record_in_memory_derogation,
+    resolve_action_derogations_sparql,
     resolve_chains_sparql,
     set_norm_state,
 )
@@ -330,3 +333,36 @@ def test_get_and_set_norm_states_sparql(ewhr_world):
     finally:
         assert set_norm_state(ewhr_world, "Yield_To_Human_Norm", "activated") is True
         assert get_norm_states_sparql(ewhr_world)["Yield_To_Human_Norm"] == "activated"
+
+
+def test_resolve_action_derogations_and_in_memory_record(ewhr_world):
+    """Synthetic OWL Derogation link and in-memory derogation lifecycle work cleanly."""
+    w, ewhr, nep = _build_synthetic_world()
+    with nep:
+        class Derogation(owlready2.Thing):
+            pass
+
+        class activates(owlready2.ObjectProperty):
+            domain = [ewhr.AgentAction]
+            range = [Derogation]
+
+        class temporarily_suspends(owlready2.ObjectProperty):
+            domain = [Derogation]
+            range = [nep.Norm]
+
+    with ewhr:
+        norm = nep.Norm("Test_Norm")
+        derog = Derogation("Test_Derog", temporarily_suspends=[norm])
+        act = ewhr.AgentAction("Test_Act", activates=[derog])
+
+    pairs = resolve_action_derogations_sparql(w, act)
+    assert len(pairs) == 1
+    assert pairs[0] == (derog, norm)
+    assert resolve_action_derogations_sparql(w, None) == []
+
+    # Verify in-memory derogation record & cleanup on live EWHR world
+    rec = record_in_memory_derogation(ewhr_world, "Yield_To_Human_Norm")
+    assert rec is not None
+    assert ewhr_world.search_one(iri="*#Runtime_Derogation_Yield_To_Human_Norm") is not None
+    clear_in_memory_derogation(ewhr_world, "Yield_To_Human_Norm")
+    assert ewhr_world.search_one(iri="*#Runtime_Derogation_Yield_To_Human_Norm") is None

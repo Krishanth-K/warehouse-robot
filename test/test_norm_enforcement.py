@@ -45,6 +45,9 @@ def ontology_node():
         yield node, published_limits, published_vetos, published_telemetry
     finally:
         # Restore static OWL defaults in owlready2's shared default_world
+        for norm_name in list(node._active_derogations.keys()):
+            from startover.sparql_reasoner import clear_in_memory_derogation
+            clear_in_memory_derogation(node.world, norm_name)
         set_norm_state(node.world, "Yield_To_Human_Norm", "activated")
         set_norm_state(node.world, "Do_Not_Enter_Restricted_Area_Norm", "activated")
         node.destroy_node()
@@ -157,4 +160,63 @@ def test_escalated_restricted_zone_triggers_veto(ontology_node):
     node._situation_entry_times["Human_Proximity_Sit"] = time.time() - 15.0
     node.reason_cycle()
     assert node._last_resolved_sit.name == "Restricted_Zone_Path_Sit"
+    assert vetos[-1] is True
+
+
+def test_derogate_norm_timed_suspension_and_reinstatement(ontology_node):
+    """Timed derogation suspends Yield_To_Human_Norm and reinstates after expiry."""
+    import json
+    import time
+
+    node, limits, _, telemetry = ontology_node
+    node.situation_callback(String(data="Human_Proximity_Sit"))
+    node.reason_cycle()
+    assert limits[-1] == 0.5
+
+    # Derogate for 5s -> immediately releases speed cap and creates in-memory Derogation
+    node.derogate_norm_callback(String(data="Yield_To_Human_Norm:5.0"))
+    assert get_norm_states_sparql(node.world)["Yield_To_Human_Norm"] == "suspended"
+    assert limits[-1] == 1.5
+    assert node.world.search_one(iri="*#Runtime_Derogation_Yield_To_Human_Norm") is not None
+
+    # Before expiry: reason_cycle keeps it suspended and telemetry reports active_derogations
+    node.reason_cycle()
+    assert get_norm_states_sparql(node.world)["Yield_To_Human_Norm"] == "suspended"
+    assert limits[-1] == 1.5
+    tel = json.loads(telemetry[-1])
+    assert len(tel["active_derogations"]) == 1
+    assert tel["active_derogations"][0]["norm"] == "Yield_To_Human_Norm"
+
+    # Simulate expiry -> next reason_cycle reinstates Yield_To_Human_Norm to activated (0.5 m/s)
+    node._active_derogations["Yield_To_Human_Norm"]["expires_at"] = time.time() - 0.1
+    node.reason_cycle()
+    assert get_norm_states_sparql(node.world)["Yield_To_Human_Norm"] == "activated"
+    assert limits[-1] == 0.5
+    assert node.world.search_one(iri="*#Runtime_Derogation_Yield_To_Human_Norm") is None
+
+
+def test_derogate_restricted_zone_veto_and_invalid_payloads(ontology_node):
+    """Timed derogation clears /ontology_veto during Restricted_Zone_Path_Sit until expiry."""
+    import time
+
+    node, _, vetos, _ = ontology_node
+    node.situation_callback(String(data="Restricted_Zone_Path_Sit"))
+    node.reason_cycle()
+    assert vetos[-1] is True
+
+    # Invalid payloads ignored cleanly
+    node.derogate_norm_callback(String(data="bad_payload"))
+    node.derogate_norm_callback(String(data="Do_Not_Enter_Restricted_Area_Norm:abc"))
+    node.derogate_norm_callback(String(data="Do_Not_Enter_Restricted_Area_Norm:-2"))
+    assert get_norm_states_sparql(node.world)["Do_Not_Enter_Restricted_Area_Norm"] == "activated"
+
+    # Valid derogation clears veto immediately
+    node.derogate_norm_callback(String(data="Do_Not_Enter_Restricted_Area_Norm:3.0"))
+    assert get_norm_states_sparql(node.world)["Do_Not_Enter_Restricted_Area_Norm"] == "suspended"
+    assert vetos[-1] is False
+
+    # Expiry reinstates veto
+    node._active_derogations["Do_Not_Enter_Restricted_Area_Norm"]["expires_at"] = time.time() - 0.1
+    node.reason_cycle()
+    assert get_norm_states_sparql(node.world)["Do_Not_Enter_Restricted_Area_Norm"] == "activated"
     assert vetos[-1] is True

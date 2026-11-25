@@ -26,6 +26,19 @@ SELECT ?norm ?normState WHERE {
 }
 """
 
+_ACTION_DEROGATION_SPARQL_TEMPLATE = """
+PREFIX nep: <file://nep#>
+PREFIX nep0: <file://nep>
+SELECT ?derog ?norm WHERE {{
+    {{ {act_term} nep:activates ?derog . }}
+    UNION
+    {{ {act_term} nep0:activates ?derog . }}
+    {{ ?derog nep:temporarily_suspends ?norm . }}
+    UNION
+    {{ ?derog nep0:temporarily_suspends ?norm . }}
+}}
+"""
+
 _CHAIN_SPARQL_TEMPLATE = """
 PREFIX ewhr: <file://ewhr#>
 PREFIX nep: <file://nep#>
@@ -220,3 +233,73 @@ def set_norm_state(world, norm_name: str, state_name: str) -> bool:
 
     norm.state = [state_ind]
     return True
+
+
+def _sparql_rows(world, query: str, params=None) -> list:
+    """Execute SPARQL allowing optional/dual-prefix IRIs absent from a world."""
+    if params:
+        return list(world.sparql(query, params, error_on_undefined_entities=False))
+    return list(world.sparql(query, error_on_undefined_entities=False))
+
+
+def resolve_action_derogations_sparql(world, action) -> List[tuple]:
+    """Return `[(derogation, norm), ...]` activated by `action` via `nep:activates`."""
+    if action is None:
+        return []
+    act_iri = getattr(action, "iri", None)
+    if isinstance(act_iri, str) and act_iri and not any(c in act_iri for c in "<> \t\r\n"):
+        query = _ACTION_DEROGATION_SPARQL_TEMPLATE.format(act_term=f"<{act_iri}>")
+        rows = _sparql_rows(world, query)
+    else:
+        query = _ACTION_DEROGATION_SPARQL_TEMPLATE.format(act_term="??")
+        rows = _sparql_rows(world, query, [action])
+
+    seen = set()
+    results = []
+    for derog, norm in rows:
+        if derog is not None and norm is not None and (derog, norm) not in seen:
+            seen.add((derog, norm))
+            results.append((derog, norm))
+    return results
+
+
+def record_in_memory_derogation(world, norm_name: str, derogation_name: Optional[str] = None):
+    """Create/update an in-memory `nep:Derogation` individual linked to `norm_name`."""
+    norm = world.search_one(iri=f"*#{norm_name}")
+    if norm is None:
+        return None
+
+    ewhr_ns = world.get_ontology("file://ewhr#")
+    derog_cls = (
+        world.search_one(iri="file://nepDerogation")
+        or world.search_one(iri="file://nep#Derogation")
+    )
+    if derog_cls is None:
+        nep_ns = world.get_ontology("file://nep#")
+        with nep_ns:
+            class Derogation(owlready2.Thing):
+                pass
+            derog_cls = Derogation
+
+    ind_name = derogation_name or f"Runtime_Derogation_{norm_name}"
+    with ewhr_ns:
+        derog = getattr(ewhr_ns, ind_name, None) or derog_cls(ind_name, namespace=ewhr_ns)
+        if not hasattr(derog, "temporarily_suspends"):
+            # Ensure property exists in synthetic worlds missing ERAS-NEP TBox
+            nep_ns = world.get_ontology("file://nep#")
+            with nep_ns:
+                class temporarily_suspends(owlready2.ObjectProperty):
+                    pass
+        derog.temporarily_suspends = [norm]
+    return derog
+
+
+def clear_in_memory_derogation(world, norm_name: str, derogation_name: Optional[str] = None) -> None:
+    """Remove a runtime in-memory `nep:Derogation` individual for `norm_name`."""
+    ewhr_ns = world.get_ontology("file://ewhr#")
+    ind_name = derogation_name or f"Runtime_Derogation_{norm_name}"
+    derog = getattr(ewhr_ns, ind_name, None)
+    if derog is not None:
+        if hasattr(derog, "temporarily_suspends"):
+            derog.temporarily_suspends = []
+        owlready2.destroy_entity(derog)
