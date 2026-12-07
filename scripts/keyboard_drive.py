@@ -10,6 +10,7 @@ import select
 import signal
 import sys
 import termios
+import time
 import tty
 
 import rclpy
@@ -51,8 +52,13 @@ def main():
     try:
         tty.setcbreak(sys.stdin.fileno())
         print('Hold W/S = forward/back, A/D = turn left/right. Space = stop, Q = quit.')
-        if pub.get_subscription_count() == 0:
-            print('Looking for the robot... (is bringup running?)')
+        # ROS takes a moment to find the robot, so wait before warning.
+        for _ in range(30):
+            if pub.get_subscription_count():
+                break
+            time.sleep(0.1)
+        else:
+            print('No robot found on cmd_vel. Is the sim or bringup running?')
 
         while rclpy.ok():
             if not select.select([sys.stdin], [], [], TIMEOUT)[0]:

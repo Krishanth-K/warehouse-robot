@@ -2,7 +2,7 @@ WORKSPACE_DIR = .
 WORLD ?= warehouse.world
 
 .PHONY: all build ontology sim rviz slam nav clean-sim map-save \
-       log-ontology live-ontology graph-ontology log-mission
+       log-ontology live-ontology graph-ontology log-mission test-robot-movement
 
 all: build clean-sim
 	@echo "Launching simulation and RViz with $(WORLD)..."
@@ -41,6 +41,14 @@ nav:
 
 map-save:
 	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && ros2 run nav2_map_server map_saver_cli -f $(WORKSPACE_DIR)/maps/warehouse_map --ros-args -p use_sim_time:=true"
+
+# Keyboard driving. First stops the nodes that would move the sim robot on its own:
+# ontology_node sends Nav2 goals, and cmd_vel_filter_node forwards Nav2 velocities
+# to /cmd_vel. Restart the sim to get them back.
+# The [n] stops pkill from matching make's own shell.
+test-robot-movement:
+	@pkill -f 'lib/startover/(ontology|cmd_vel_filter)_[n]ode' && echo "Stopped autonomous driving nodes." || echo "No autonomous driving nodes running."
+	@bash -c "source /opt/ros/$${ROS_DISTRO:-jazzy}/setup.bash && python3 scripts/keyboard_drive.py"
 
 # ── Ontology Observability ──────────────────────────────────────────
 
