@@ -1,8 +1,8 @@
 """Standalone tests for startover.sparql_reasoner.
 
-Verifies differential equivalence against the legacy linear-scan traversal
-across the real EWHR ontology as well as synthetic edge cases (missing hops,
-inactive norms, multiple norms, and inner-join-drop debug logging).
+Verifies chain resolution against the real EWHR ontology as well as synthetic
+edge cases (missing hops, inactive norms, multiple norms, and inner-join-drop
+debug logging).
 """
 
 import os
@@ -20,121 +20,21 @@ import owlready2  # noqa: E402
 from startover.load_ontology import load_ewhr_world  # noqa: E402
 from startover.sparql_reasoner import (  # noqa: E402
     clear_in_memory_derogation,
-    ensure_norm_priorities_in_world,
-    get_norm_priorities_sparql,
     get_norm_states_sparql,
     record_in_memory_derogation,
     resolve_action_derogations_sparql,
     resolve_chains_sparql,
-    resolve_norm_conflicts_sparql,
-    set_norm_priority,
     set_norm_state,
 )
 
 
 # ---------------------------------------------------------------------------
-# Reference implementation mirroring legacy OntologyNode linear-scan logic
-# ---------------------------------------------------------------------------
-
-def _as_list(val):
-    if val is None:
-        return []
-    return val if isinstance(val, list) else [val]
-
-
-def _legacy_resolve_all(world, active_sit):
-    """Mirror _resolve_agent_actions -> _resolve_plan_action -> _resolve_agent_plan -> _verify_norm."""
-    ewhr_ns = world.get_ontology("file://ewhr#")
-
-    active_actions = []
-    for action in world.search(type=ewhr_ns.AgentAction):
-        preconditions = _as_list(getattr(action, "has_precondition", []))
-        if active_sit in preconditions or any(
-            getattr(p, "name", None) == active_sit.name for p in preconditions
-        ):
-            active_actions.append(action)
-
-    chains = []
-    for action in active_actions:
-        plan_action = None
-        for pa in world.search(type=ewhr_ns.PlanAction):
-            impls = _as_list(getattr(pa, "is_implemented_by", []))
-            if action in impls or any(getattr(i, "name", None) == action.name for i in impls):
-                plan_action = pa
-                break
-
-        plan = None
-        if plan_action is not None:
-            for p in world.search(type=ewhr_ns.AgentPlan):
-                contains = _as_list(getattr(p, "contains", []))
-                if plan_action in contains or any(
-                    getattr(c, "name", None) == plan_action.name for c in contains
-                ):
-                    plan = p
-                    break
-
-        norms = []
-        norm_ok = False
-        if plan is not None:
-            norms = [n for n in _as_list(getattr(plan, "satisfies", [])) if n is not None]
-            if not norms:
-                norm_ok = True
-            else:
-                for norm in norms:
-                    for sv in _as_list(getattr(norm, "state", [])):
-                        if "activated" in getattr(sv, "name", str(sv)).lower():
-                            norm_ok = True
-                            break
-                    if norm_ok:
-                        break
-
-        chains.append(
-            (
-                action.name,
-                plan_action.name if plan_action else None,
-                plan.name if plan else None,
-                sorted(n.name for n in norms),
-                norm_ok,
-            )
-        )
-    return sorted(chains, key=lambda c: c[0])
-
-
-def _normalize_sparql(chains):
-    return sorted(
-        [
-            (
-                c.action.name,
-                c.plan_action.name if c.plan_action else None,
-                c.plan.name if c.plan else None,
-                sorted(n.name for n in c.norms),
-                c.norm_ok,
-            )
-            for c in chains
-        ],
-        key=lambda c: c[0],
-    )
-
-
-# ---------------------------------------------------------------------------
-# Differential tests against the live EWHR ontology
+# Tests against the live EWHR ontology
 # ---------------------------------------------------------------------------
 
 @pytest.fixture(scope="module")
 def ewhr_world():
     return load_ewhr_world()
-
-
-def test_differential_equivalence_all_situations(ewhr_world):
-    """SPARQL reasoner matches legacy 4-stage linear scan on every Situation."""
-    ewhr_ns = ewhr_world.get_ontology("file://ewhr#")
-    situations = list(ewhr_world.search(type=ewhr_ns.Situation))
-    assert len(situations) >= 9
-
-    for sit in situations:
-        legacy = _legacy_resolve_all(ewhr_world, sit)
-        sparql = _normalize_sparql(resolve_chains_sparql(ewhr_world, sit, debug_fn=None))
-        assert sparql == legacy, f"Mismatch for situation {sit.name}"
 
 
 def test_at_base_station_normless_plan_authorized_and_debug_logged(ewhr_world, capsys):
@@ -370,79 +270,3 @@ def test_resolve_action_derogations_and_in_memory_record(ewhr_world):
     assert ewhr_world.search_one(iri="*#Runtime_Derogation_Yield_To_Human_Norm") is not None
     clear_in_memory_derogation(ewhr_world, "Yield_To_Human_Norm")
     assert ewhr_world.search_one(iri="*#Runtime_Derogation_Yield_To_Human_Norm") is None
-
-
-def test_priority_seeding_and_conflict_resolution_sparql():
-    """Verify in-memory priority seeding, dilemma mitigation, and conflicts_with resolution."""
-    w, ewhr, nep = _build_synthetic_world()
-    with nep:
-        activated = nep.NormState("activated")
-        suspended = nep.NormState("suspended")
-        n_high = nep.Norm("Norm_High", state=[activated])
-        n_low = nep.Norm("Norm_Low", state=[activated])
-        n_idle = nep.Norm("Norm_Idle", state=[suspended])
-
-        class EthicalDilemma(owlready2.Thing):
-            pass
-
-        class DilemmaMitigationPrinciple(owlready2.Thing):
-            pass
-
-        class caused_by(owlready2.ObjectProperty):
-            domain = [EthicalDilemma]
-            range = [nep.Norm]
-
-        class ranks_preferred_norm(owlready2.ObjectProperty):
-            domain = [DilemmaMitigationPrinciple]
-            range = [nep.Norm]
-
-        class conflicts_with(owlready2.ObjectProperty):
-            domain = [nep.Norm]
-            range = [nep.Norm]
-
-    # Case 1: EthicalDilemma + DilemmaMitigationPrinciple picks preferred norm
-    with ewhr:
-        EthicalDilemma("Test_Dilemma", caused_by=[n_high, n_low])
-        DilemmaMitigationPrinciple("Prefer_Low", ranks_preferred_norm=[n_low])
-
-    suppressed, resolutions = resolve_norm_conflicts_sparql(w)
-    assert suppressed == {"Norm_High"}
-    assert resolutions[0]["winner"] == "Norm_Low"
-    assert resolutions[0]["via"] == "mitigation_principle"
-
-    # Case 2: Remove mitigation principle -> numeric priority breaks tie; flipping priority flips winner
-    owlready2.destroy_entity(ewhr.Prefer_Low)
-    with ewhr:
-        class Norm(owlready2.Thing):
-            pass
-    # Seed priorities directly via set_norm_priority
-    n_high.is_a.append(ewhr.Norm)
-    n_low.is_a.append(ewhr.Norm)
-    assert set_norm_priority(w, "Norm_High", 90) is True
-    assert set_norm_priority(w, "Norm_Low", 50) is True
-    assert get_norm_priorities_sparql(w) == {"Norm_High": 90, "Norm_Low": 50}
-
-    suppressed, resolutions = resolve_norm_conflicts_sparql(w)
-    assert suppressed == {"Norm_Low"}
-    assert resolutions[0]["winner"] == "Norm_High"
-    assert resolutions[0]["via"] == "priority"
-
-    assert set_norm_priority(w, "Norm_Low", 120) is True
-    suppressed, _ = resolve_norm_conflicts_sparql(w)
-    assert suppressed == {"Norm_High"}
-
-    # Case 3: conflicts_with between Norm_Low (activated) and Norm_Idle (suspended) -> no conflict
-    n_low.conflicts_with = [n_idle]
-    owlready2.destroy_entity(ewhr.Test_Dilemma)
-    suppressed, resolutions = resolve_norm_conflicts_sparql(w)
-    assert suppressed == set()
-    assert resolutions == []
-
-    # Activate Norm_Idle with higher priority -> Norm_Idle wins
-    n_idle.is_a.append(ewhr.Norm)
-    n_idle.state = [activated]
-    assert set_norm_priority(w, "Norm_Idle", 200) is True
-    suppressed, resolutions = resolve_norm_conflicts_sparql(w)
-    assert suppressed == {"Norm_Low"}
-    assert resolutions[0]["source"] == "conflicts_with"
-    assert resolutions[0]["winner"] == "Norm_Idle"

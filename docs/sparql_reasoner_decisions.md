@@ -1,5 +1,7 @@
 # SPARQL Reasoner — Findings, Decisions, and Alternatives
 
+> **STATUS (2026-12-09): UPDATED.** The legacy linear-scan path (`use_sparql=False`, `_resolve_agent_actions`, `_resolve_plan_action`, `_resolve_agent_plan`, `_verify_norm`) and the differential test against it were removed in Phase 1 of [ROADMAP.md](ROADMAP.md). The SPARQL reasoner is now the only path; the text below is kept as the historical rationale.
+
 > **Branch:** `krish`  
 > **Scope:** Replacing the multi-hop linear-scan graph traversal in `startover/ontology_node.py` (`_resolve_agent_actions`, `_resolve_plan_action`, `_resolve_agent_plan`, `_verify_norm`) with a single SPARQL query.
 

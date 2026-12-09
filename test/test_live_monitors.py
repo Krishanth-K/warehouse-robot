@@ -13,7 +13,7 @@ from startover.ontology_ui_server import StateBuffer  # noqa: E402
 
 
 def test_terminal_monitor_renders_empty_and_active_states():
-    """Rich terminal monitor renders idle, active, derogated, and conflict states cleanly."""
+    """Rich terminal monitor renders idle, active, and derogated states cleanly."""
     console = Console(record=True, width=120, height=40)
 
     # 1. Initial disconnected state
@@ -22,7 +22,7 @@ def test_terminal_monitor_renders_empty_and_active_states():
     assert "EWHR Ontology Live Monitor" in idle_out
     assert "WAITING" in idle_out
 
-    # 2. Active state with norm states, derogations, conflicts, veto, escalation
+    # 2. Active state with norm states, derogations, veto, escalation
     sample = {
         "type": "state_update",
         "active_situation": "Human_Proximity_Sit",
@@ -47,21 +47,8 @@ def test_terminal_monitor_renders_empty_and_active_states():
                 "Yield_To_Human_Norm": "activated",
                 "Do_Not_Enter_Restricted_Area_Norm": "suspended",
             },
-            "norm_priorities": {
-                "Yield_To_Human_Norm": 90,
-                "Do_Not_Enter_Restricted_Area_Norm": 100,
-            },
             "active_derogations": [
                 {"norm": "Do_Not_Enter_Restricted_Area_Norm", "remaining_sec": 4.2}
-            ],
-            "conflict_resolutions": [
-                {
-                    "source": "conflicts_with",
-                    "conflicting": ["Do_Not_Enter_Restricted_Area_Norm", "Yield_To_Human_Norm"],
-                    "winner": "Yield_To_Human_Norm",
-                    "suppressed": ["Do_Not_Enter_Restricted_Area_Norm"],
-                    "via": "priority",
-                }
             ],
             "situation_transitions": {"Human_Proximity_Sit": 3.5},
             "last_escalation": {
@@ -104,6 +91,7 @@ def test_state_buffer_and_read_only_web_ui():
     assert ":8081" in html
     assert "norm_states" in html
     assert "active_derogations" in html
-    assert "conflict_resolutions" in html
+    assert "conflict_resolutions" not in html
+    assert "norm_priorities" not in html
     assert "POST" not in html
     assert "/api/" not in html

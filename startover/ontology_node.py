@@ -3,7 +3,6 @@ from rclpy.node import Node
 from rclpy.action import ActionClient
 from nav2_msgs.action import NavigateToPose
 from std_msgs.msg import String, Float32, Bool
-from geometry_msgs.msg import Twist
 import os
 import sys
 import yaml
@@ -20,23 +19,16 @@ from startover.load_ontology import load_ewhr_world
 from startover.sparql_reasoner import (
     VALID_NORM_STATES,
     clear_in_memory_derogation,
-    ensure_norm_priorities_in_world,
-    get_norm_priorities_sparql,
     get_norm_states_sparql,
     record_in_memory_derogation,
     resolve_action_derogations_sparql,
     resolve_chains_sparql,
-    resolve_norm_conflicts_sparql,
-    set_norm_priority,
     set_norm_state,
 )
 
 class OntologyNode(Node):
     def __init__(self):
         super().__init__('ontology_node')
-        self.declare_parameter('use_sparql', True)
-        self.use_sparql = bool(self.get_parameter('use_sparql').value)
-
         # 1. Load the Ontology using our helper
         self.get_logger().info("Loading ontology...")
         try:
@@ -81,7 +73,6 @@ class OntologyNode(Node):
         self.pending_facts = set()
         self.is_navigating = False
         self.nav_goal_handle = None
-        self.nav_waypoints = []
         self.nav2_available = False  # set True once Nav2 server is confirmed reachable
         self._nav_retry_timer = None  # single reusable retry timer
         # Maps situation name -> wall-clock time (float) when it first became active.
@@ -98,14 +89,9 @@ class OntologyNode(Node):
         self._enforced_veto = None
         # Runtime derogations: norm_name -> {"expires_at", "restore_state", "duration_sec", "trigger_facts"}
         self._active_derogations: dict = {}
-        self._suppressed_norms: set = set()
-        self._last_conflict_resolutions: list = []
         # Yield_To_Human_Norm defaults to activated in the static OWL rulebook;
         # start it inactive at runtime until a human approaches (Option A).
         set_norm_state(self.world, "Yield_To_Human_Norm", "not_applicable")
-        # TODO(M0-MIGRATION): Remove runtime priority seeding once ewhr:priority
-        # is added directly to M1/M0 OWL files (see docs/norm_derogation_priority_decisions.md).
-        ensure_norm_priorities_in_world(self.world)
 
         # 4. Dispatch Table Mapping AgentAction Short Names to local methods
         self.dispatch_table = {
@@ -131,19 +117,14 @@ class OntologyNode(Node):
         self.derogate_sub = self.create_subscription(
             String, '/derogate_norm', self.derogate_norm_callback, 10
         )
-        self.norm_priority_sub = self.create_subscription(
-            String, '/set_norm_priority', self.set_norm_priority_callback, 10
-        )
         self.nav_client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
         self.speed_limit_pub = self.create_publisher(Float32, '/speed_limit', 10)
-        self.cmd_vel_pub     = self.create_publisher(Twist,   '/cmd_vel_nav', 10)   # goes through filter
         self.veto_pub        = self.create_publisher(Bool,    '/ontology_veto', 10) # hard-stop gate
         self.telemetry_pub   = self.create_publisher(String,  '/ontology/decision_telemetry', 10)
 
         # 6. Traversal Cycle Timer (Every 1 second for dynamic fast reasoning)
         self.reason_timer = self.create_timer(1.0, self.reason_cycle)
-        mode = "SPARQL" if self.use_sparql else "LINEAR_SCAN"
-        self.get_logger().info(f"Ontology Node Initialized (reasoner={mode}).")
+        self.get_logger().info("Ontology Node Initialized (reasoner=SPARQL).")
 
     def set_norm_state_callback(self, msg):
         """Handle runtime norm state mutations on `/set_norm_state` ('NormName:state')."""
@@ -178,37 +159,6 @@ class OntologyNode(Node):
         self.get_logger().info(
             f"[ONTO-NORM] {norm_name}.state → {normalized_state} (in-memory OWL updated)"
         )
-        self._refresh_conflict_resolutions()
-        self._enforce_active_norms(self._last_resolved_sit)
-
-    def set_norm_priority_callback(self, msg):
-        """Handle runtime norm priority mutations on `/set_norm_priority` ('NormName:int')."""
-        raw = msg.data.strip()
-        if ":" not in raw:
-            self.get_logger().warn(
-                f"[ONTO-PRIORITY] Invalid /set_norm_priority payload '{raw}'; expected 'NormName:int'."
-            )
-            return
-
-        norm_name, weight_raw = [part.strip() for part in raw.split(":", 1)]
-        try:
-            weight = int(weight_raw)
-        except ValueError:
-            self.get_logger().warn(
-                f"[ONTO-PRIORITY] Non-integer priority '{weight_raw}' for {norm_name}."
-            )
-            return
-
-        if not set_norm_priority(self.world, norm_name, weight):
-            self.get_logger().warn(
-                f"[ONTO-PRIORITY] Norm '{norm_name}' not found in ontology."
-            )
-            return
-
-        self.get_logger().info(
-            f"[ONTO-PRIORITY] {norm_name}.priority → {weight} (in-memory OWL updated)"
-        )
-        self._refresh_conflict_resolutions()
         self._enforce_active_norms(self._last_resolved_sit)
 
     def derogate_norm_callback(self, msg):
@@ -271,7 +221,6 @@ class OntologyNode(Node):
         self.get_logger().warn(
             f"[ONTO-DEROGATE] Temporarily suspended {norm_name} ({detail}; restore={prior_state})"
         )
-        self._refresh_conflict_resolutions()
         self._enforce_active_norms(self._last_resolved_sit)
         return True
 
@@ -320,7 +269,6 @@ class OntologyNode(Node):
                 "narrative": narrative,
                 "navigation_status": {
                     "is_navigating": self.is_navigating,
-                    "waypoints_remaining": len(self.nav_waypoints)
                 },
                 # OWL-driven transition telemetry — consumed by the web visualizer
                 # to render countdown timers and escalation event banners.
@@ -332,8 +280,6 @@ class OntologyNode(Node):
                 },
                 "last_escalation": self._last_escalation,
                 "norm_states": get_norm_states_sparql(self.world),
-                "norm_priorities": get_norm_priorities_sparql(self.world),
-                "conflict_resolutions": self._last_conflict_resolutions,
                 "active_derogations": [
                     {
                         "norm": norm_name,
@@ -357,64 +303,46 @@ class OntologyNode(Node):
 
     def reason_cycle(self):
         """
-        Main ontology reasoning loop, executed every 2 seconds by a ROS timer.
+        Main ontology reasoning loop, executed every second by a ROS timer.
 
-        Orchestrates the full bottom-up ABox traversal pipeline:
+        Bottom-up ABox traversal, resolved by one SPARQL query
+        (`resolve_chains_sparql`):
 
-            Situation  (sensor world entry point)
-                ↓  _resolve_situation()
-            AgentAction  (has_precondition⁻¹)
-                ↓  _resolve_agent_actions()
-            PlanAction   (is_implemented_by⁻¹)
-                ↓  _resolve_plan_action()
-            AgentPlan    (contains⁻¹)
-                ↓  _resolve_agent_plan()
-            Norm         (satisfies)
-                ↓  _verify_norm()
-            Dispatch ROS command
+            Situation  --has_precondition^-1-->  AgentAction
+                       --is_implemented_by^-1--> PlanAction
+                       --contains^-1-->          AgentPlan
+                       --satisfies-->            Norm  (ethical gate)
+                                                   |
+                                                   v
+                                           Dispatch ROS command
 
-        The traversal is bottom-up (AgentAction → AgentPlan) rather than
-        top-down because the only semantic bridge from the physical sensor
-        world into the OWL graph is the `has_precondition` property, which
-        is defined on AgentAction pointing to a Situation. There is no
-        direct ontology path from a Situation to a Plan.
+        The traversal is bottom-up because the only semantic bridge from the
+        physical sensor world into the OWL graph is `has_precondition`.
         """
         # ── Stage 1: Resolve active Situation from sensor data ─────────────
         self._check_derogation_reinstatement()
         active_sit = self._resolve_situation()
         self._last_resolved_sit = active_sit
         self._sync_contextual_norms()
-        self._refresh_conflict_resolutions()
         try:
             if not active_sit:
                 self.publish_telemetry(stage=1, narrative="No active situation asserted from sensor world.")
                 return
 
-            # ── Stage 2–5: Resolve chains (SPARQL or legacy linear scan) ──────
-            if self.use_sparql:
-                chains = resolve_chains_sparql(
-                    self.world, active_sit, debug_fn=self.get_logger().info
-                )
-                if not chains:
-                    self.publish_telemetry(stage=2, situation=active_sit, narrative=f"Situation {active_sit.name} resolved, but triggers no AgentActions.")
-                    return
-                active_actions = [c.action for c in chains]
-                for chain in chains:
-                    self._evaluate_and_dispatch(
-                        active_sit, active_actions, chain.action,
-                        plan_action=chain.plan_action, plan=chain.plan,
-                        norms=chain.norms, norm_ok=chain.norm_ok,
-                        pre_resolved=True,
-                    )
-                return
-
-            active_actions = self._resolve_agent_actions(active_sit)
-            if not active_actions:
+            # ── Stage 2–5: Resolve chains via SPARQL ──────────────────────────
+            chains = resolve_chains_sparql(
+                self.world, active_sit, debug_fn=self.get_logger().info
+            )
+            if not chains:
                 self.publish_telemetry(stage=2, situation=active_sit, narrative=f"Situation {active_sit.name} resolved, but triggers no AgentActions.")
                 return
-
-            for action in active_actions:
-                self._evaluate_and_dispatch(active_sit, active_actions, action, pre_resolved=False)
+            active_actions = [c.action for c in chains]
+            for chain in chains:
+                self._evaluate_and_dispatch(
+                    active_sit, active_actions, chain.action,
+                    plan_action=chain.plan_action, plan=chain.plan,
+                    norms=chain.norms, norm_ok=chain.norm_ok,
+                )
         finally:
             # Job 2 — Standing inbound reactive enforcement runs every cycle
             # regardless of whether any new action was dispatched.
@@ -422,7 +350,7 @@ class OntologyNode(Node):
 
     def _evaluate_and_dispatch(
         self, active_sit, active_actions, action,
-        plan_action=None, plan=None, norms=None, norm_ok=False, pre_resolved=False,
+        plan_action=None, plan=None, norms=None, norm_ok=False,
     ):
         """Evaluate Stage 3a–5 checks and dispatch an authorized AgentAction."""
         # Stage 3a: Skip one-shot actions whose facts are already asserted
@@ -431,24 +359,16 @@ class OntologyNode(Node):
             self.publish_telemetry(stage=3, situation=active_sit, active_actions=active_actions, narrative=f"Action {action.name} is one-shot and already asserted.")
             return
 
-        if not pre_resolved:
-            plan_action = self._resolve_plan_action(action)
         if not plan_action:
-            if pre_resolved:
-                self.get_logger().warn(f"No PlanAction implements AgentAction {action.name}")
+            self.get_logger().warn(f"No PlanAction implements AgentAction {action.name}")
             self.publish_telemetry(stage=3, situation=active_sit, active_actions=active_actions, narrative=f"Action {action.name} has no implementing PlanAction.")
             return
 
-        if not pre_resolved:
-            plan = self._resolve_agent_plan(plan_action)
         if not plan:
-            if pre_resolved:
-                self.get_logger().warn(f"No AgentPlan contains PlanAction {plan_action.name}")
+            self.get_logger().warn(f"No AgentPlan contains PlanAction {plan_action.name}")
             self.publish_telemetry(stage=4, situation=active_sit, active_actions=active_actions, plan_action=plan_action, narrative=f"PlanAction {plan_action.name} is not contained in any AgentPlan.")
             return
 
-        if not pre_resolved:
-            norms, norm_ok = self._verify_norm(plan)
         norms = norms or []
         first_norm = norms[0] if norms else None
         if not norm_ok:
@@ -459,22 +379,6 @@ class OntologyNode(Node):
                 stage=5, situation=active_sit, active_actions=active_actions,
                 plan_action=plan_action, plan=plan, norm=first_norm, norm_ok=False,
                 narrative=f"Plan {plan.name} satisfies inactive Norm. Action {action.name} blocked by ethical gate."
-            )
-            return
-
-        suppressed_here = [
-            n.name for n in norms
-            if n is not None and hasattr(n, 'name') and n.name in self._suppressed_norms
-        ]
-        if suppressed_here:
-            self.get_logger().warn(
-                f"[ONTO-PRIORITY] Norm(s) {suppressed_here} suppressed by higher-priority conflict resolution. "
-                f"Blocking action {action.name}."
-            )
-            self.publish_telemetry(
-                stage=5, situation=active_sit, active_actions=active_actions,
-                plan_action=plan_action, plan=plan, norm=first_norm, norm_ok=False,
-                narrative=f"Action {action.name} blocked: norm(s) {suppressed_here} overridden by higher-priority norm."
             )
             return
 
@@ -626,31 +530,18 @@ class OntologyNode(Node):
                 f"[ONTO-DEROGATE] Reinstated {norm_name} → {target_state} (reason={reason})"
             )
 
-    def _refresh_conflict_resolutions(self):
-        """Evaluate active norm conflicts using OWL dilemmas, conflicts_with, and priority."""
-        suppressed, resolutions = resolve_norm_conflicts_sparql(self.world)
-        self._suppressed_norms = suppressed
-        self._last_conflict_resolutions = resolutions
-        for res in resolutions:
-            self.get_logger().warn(
-                f"[ONTO-PRIORITY] Conflict ({res['source']}): {res['conflicting']} "
-                f"→ winner={res['winner']}, suppressed={res['suppressed']} (via={res['via']})"
-            )
-
     def _enforce_active_norms(self, active_sit=None):
         """Standing inbound enforcement of active OWL norms on ongoing robot behaviour.
 
         Queries live norm states via SPARQL and enforces:
-        - `Yield_To_Human_Norm == activated` (and not conflict-suppressed) → speed cap `0.5 m/s`
+        - `Yield_To_Human_Norm == activated` → speed cap `0.5 m/s`
         - Otherwise → release speed cap (`1.5 m/s`)
-        - `Do_Not_Enter_Restricted_Area_Norm == activated` (and not suppressed) and
+        - `Do_Not_Enter_Restricted_Area_Norm == activated` and
           `Restricted_Zone_Path_Sit` active → `/ontology_veto = True` (otherwise `False`)
         """
         norm_states = get_norm_states_sparql(self.world)
         yield_state = norm_states.get("Yield_To_Human_Norm", "").lower()
-        yield_active = ("activated" in yield_state) and (
-            "Yield_To_Human_Norm" not in self._suppressed_norms
-        )
+        yield_active = "activated" in yield_state
         target_speed = 0.5 if yield_active else 1.5
 
         if target_speed != self._enforced_speed_limit:
@@ -674,9 +565,7 @@ class OntologyNode(Node):
             if active_sit is not None and hasattr(active_sit, "name")
             else self.active_situation_name
         )
-        restricted_active = ("activated" in restricted_state) and (
-            "Do_Not_Enter_Restricted_Area_Norm" not in self._suppressed_norms
-        )
+        restricted_active = "activated" in restricted_state
         should_veto = restricted_active and (sit_name == "Restricted_Zone_Path_Sit")
 
         if should_veto != self._enforced_veto:
@@ -691,18 +580,13 @@ class OntologyNode(Node):
         """
         Generic OWL-driven situation escalation engine.
 
-        Reads three ontology properties from `sit`:
+        Reads these ontology properties from `sit`:
           - `nep:succeeds`     (ObjectProperty) — the successor Situation.
           - `ewhr:requires_fact` (DataProperty, string) — if declared, the
             escalation is *fact-driven*: fires immediately once the named Fact
             is present in `self.asserted_facts`.  Used for startup chain.
-          - `ewhr:timeout_sec`  (DataProperty, float)  — if declared (and
-            `requires_fact` is absent), the escalation is *time-driven*:
-            fires after the Situation has been active for that many seconds.
-
-        Both branches use the same `nep:succeeds` successor, keeping the
-        OWL model consistent.  Adding a new timed or fact-driven transition
-        requires only an OWL ABox edit — no code change.
+          - `ewhr:timeout_sec`  (DataProperty, float)  — time-driven
+            transitions are currently DISABLED (stub, see ROADMAP §1.3).
 
         Args:
             sit: The OWL Situation individual currently active.
@@ -749,81 +633,22 @@ class OntologyNode(Node):
                 # Fact not yet present — stay in current situation
                 return sit
 
-            # ── Branch B: Time-driven transition (ewhr:timeout_sec) ─────────
-            timeout_vals = getattr(sit, "timeout_sec", None)
-            if timeout_vals is None:
-                return sit  # No trigger declared — transition disabled
-            if isinstance(timeout_vals, list):
-                timeout_sec = float(timeout_vals[0]) if timeout_vals else None
-            else:
-                timeout_sec = float(timeout_vals)
-
-            if timeout_sec is None:
-                return sit
-
-            entry_time = self._situation_entry_times.get(sit.name)
-            if entry_time is None:
-                self._situation_entry_times[sit.name] = time.time()
-                return sit
-
-            elapsed = time.time() - entry_time
-            if elapsed >= timeout_sec:
-                key = (sit.name, successor.name, "timeout", None)
+            # ── Branch B: Time-driven transition (ewhr:timeout_sec) — DISABLED ─
+            # Pending redesign (docs/ROADMAP.md §1.3). The situation is returned
+            # unchanged; the stub logs once per situation at debug level.
+            if getattr(sit, "timeout_sec", None) not in (None, []):
+                key = (sit.name, successor.name, "timeout-disabled", None)
                 if key not in self._logged_escalations:
-                    self.get_logger().warn(
-                        f"[ONTO-ESCALATE] Situation={sit.name} persisted {elapsed:.1f}s "
-                        f">= timeout={timeout_sec}s → escalating to {successor.name} "
-                        f"(ewhr:timeout_sec read from OWL graph)"
+                    self.get_logger().debug(
+                        "[ONTO-ESCALATE] timeout_sec transitions are disabled "
+                        f"pending redesign (Situation={sit.name})"
                     )
                     self._logged_escalations.add(key)
-                if successor.name not in self._situation_entry_times:
-                    self._situation_entry_times[successor.name] = time.time()
-                self._last_escalation = {
-                    "from": sit.name, "to": successor.name,
-                    "trigger": "timeout", "elapsed_sec": round(elapsed, 1),
-                    "timeout_sec": timeout_sec, "at": time.time()
-                }
-                return successor
 
         except Exception as e:
             self.get_logger().error(f"[ONTO-ESCALATE] Error reading transition properties: {e}")
 
         return sit
-
-    def _resolve_agent_actions(self, active_sit):
-        """
-        Stage 2 — Find all AgentAction individuals whose precondition matches the active Situation.
-
-        This is the entry point into the OWL graph from the sensor world.
-        The property `has_precondition` is defined on AgentAction and points to a Situation:
-
-            AgentAction.has_precondition ──▶ Situation
-
-        Because we hold a Situation and want the AgentAction, this is an inverse lookup:
-
-            Situation ──has_precondition⁻¹──▶ AgentAction
-
-        The method iterates all AgentAction individuals in the ontology and collects
-        those whose `has_precondition` list includes the active Situation. A single
-        Situation may map to more than one AgentAction (e.g., `Box_Lift_Ready_Sit`
-        triggers both `Engage_Wheel_Brakes` and `Close_Gripper_Motor`).
-
-        Args:
-            active_sit: The OWL Situation individual resolved in Stage 1.
-
-        Returns:
-            A list of AgentAction individuals to process. Empty list if none match.
-        """
-        active_actions = []
-        for action in self.world.search(type=self.ewhr_ns.AgentAction):
-            preconditions = getattr(action, "has_precondition", [])
-            if not isinstance(preconditions, list):
-                preconditions = [preconditions]
-            if active_sit in preconditions or any(
-                p.name == active_sit.name for p in preconditions if hasattr(p, 'name')
-            ):
-                active_actions.append(action)
-        return active_actions
 
     def _check_one_shot(self, action):
         """
@@ -867,127 +692,6 @@ class OntologyNode(Node):
         ) or (self.is_navigating and is_one_shot and not est_facts)
         return is_one_shot, est_facts, already_asserted
 
-    def _resolve_plan_action(self, action):
-        """
-        Stage 3b — Find the PlanAction that implements the given AgentAction.
-
-        In the EWHR ontology, the property `is_implemented_by` is defined on PlanAction
-        and points downward to an AgentAction:
-
-            PlanAction.is_implemented_by ──▶ AgentAction
-
-        Because we hold an AgentAction and want the parent PlanAction, this requires
-        an inverse lookup — we cannot navigate up directly:
-
-            AgentAction ──is_implemented_by⁻¹──▶ PlanAction
-
-        The method iterates all PlanAction individuals and returns the first one whose
-        `is_implemented_by` list contains the given AgentAction.
-
-        Args:
-            action: An AgentAction OWL individual resolved in Stage 2.
-
-        Returns:
-            The matching PlanAction OWL individual, or None if no PlanAction in the
-            ontology claims to implement this AgentAction (broken ABox chain).
-        """
-        for pa in self.world.search(type=self.ewhr_ns.PlanAction):
-            impls = getattr(pa, "is_implemented_by", [])
-            if not isinstance(impls, list):
-                impls = [impls]
-            if action in impls or any(i.name == action.name for i in impls if hasattr(i, 'name')):
-                return pa
-
-        self.get_logger().warn(f"No PlanAction implements AgentAction {action.name}")
-        return None
-
-    def _resolve_agent_plan(self, plan_action):
-        """
-        Stage 4 — Find the AgentPlan that contains the given PlanAction.
-
-        In the EWHR ontology, the property `contains` is defined on AgentPlan and
-        points downward to its constituent PlanAction individuals:
-
-            AgentPlan.contains ──▶ PlanAction
-
-        Because we hold a PlanAction and want the parent AgentPlan, this again requires
-        an inverse lookup:
-
-            PlanAction ──contains⁻¹──▶ AgentPlan
-
-        The method iterates all AgentPlan individuals and returns the first one whose
-        `contains` list includes the given PlanAction.
-
-        Args:
-            plan_action: A PlanAction OWL individual resolved in Stage 3b.
-
-        Returns:
-            The matching AgentPlan OWL individual, or None if no AgentPlan claims
-            to contain this PlanAction (broken ABox chain).
-        """
-        for p in self.world.search(type=self.ewhr_ns.AgentPlan):
-            contains = getattr(p, "contains", [])
-            if not isinstance(contains, list):
-                contains = [contains]
-            if plan_action in contains or any(
-                c.name == plan_action.name for c in contains if hasattr(c, 'name')
-            ):
-                return p
-
-        self.get_logger().warn(f"No AgentPlan contains PlanAction {plan_action.name}")
-        return None
-
-    def _verify_norm(self, plan):
-        """
-        Stage 5 — Verify that the AgentPlan satisfies an activated Norm.
-
-        This is the ethical gate: no action may be dispatched unless the AgentPlan
-        that authorises it is linked to a Norm whose state is `activated`.
-
-        The property `satisfies` is defined on AgentPlan and points directly to
-        one or more Norm individuals:
-
-            AgentPlan.satisfies ──▶ Norm
-            Norm.state          ──▶ NormState (e.g. activated, suspended, expired)
-
-        Unlike the previous two stages, this lookup is forward-direction — no
-        inverse traversal needed. The method inspects the `state` property of each
-        linked Norm. If any linked Norm has a state containing the string "activated",
-        the plan is considered ethically authorised and dispatch may proceed.
-
-        If the plan has no `satisfies` link at all (e.g., `Transport_To_Shelf_Plan`
-        has no norm in the ABox), the method defaults to authorised (True) to avoid
-        blocking actions whose ethical constraint is implicit rather than explicit.
-
-        Args:
-            plan: An AgentPlan OWL individual resolved in Stage 4.
-
-        Returns:
-            A tuple of (norms: list, norm_ok: bool):
-              - norms: The list of Norm individuals linked to this plan.
-              - norm_ok: True if dispatch is ethically authorised, False if blocked.
-        """
-        norms = getattr(plan, "satisfies", [])
-        if not isinstance(norms, list):
-            norms = [norms]
-
-        # Default to authorised when no norm is linked
-        if not norms or not any(n is not None for n in norms):
-            return norms, True
-
-        for norm in norms:
-            if norm is None:
-                continue
-            state_vals = getattr(norm, "state", [])
-            if not isinstance(state_vals, list):
-                state_vals = [state_vals]
-            for sv in state_vals:
-                sv_name = getattr(sv, "name", str(sv)).lower()
-                if "activated" in sv_name:
-                    return norms, True
-
-        return norms, False
-
     def dispatch_action(self, action_name):
         if action_name not in self.dispatch_table:
             self.get_logger().error(f"Action {action_name} not found in dispatch table!")
@@ -1029,16 +733,12 @@ class OntologyNode(Node):
         return "RETRY"
 
     def dispatch_set_speed_limit(self):
-        msg = Float32()
-        msg.data = 0.5
-        self.speed_limit_pub.publish(msg)
-        self.get_logger().info("[ONTO-EXEC] Situation=Human_Proximity_Sit → Executing Safe_Passage_Plan: Speed limit set to 0.5 m/s (Yield_To_Human_Norm)")
+        """No-op: the speed cap is owned solely by `_enforce_active_norms`."""
+        self.get_logger().info(
+            "[ONTO-EXEC] Set_Motor_Velocity_0.5: speed cap is norm-driven; "
+            "no direct publish (see _enforce_active_norms)"
+        )
         return "SYNC_SUCCESS"
-
-    def reset_speed_limit(self):
-        msg = Float32()
-        msg.data = 1.5
-        self.speed_limit_pub.publish(msg)
 
     def _set_veto(self, active: bool):
         """Publish ontology veto — blocks ALL teleop/Nav2 forward motion in cmd_vel_filter."""
@@ -1056,16 +756,18 @@ class OntologyNode(Node):
             "[ONTO-EXEC] Situation=Restricted_Zone_Path_Sit → Zone_Avoidance_Plan: "
             "halting motion and cancelling any active Nav2 goal"
         )
-        self.cmd_vel_pub.publish(Twist())
-        if self.is_navigating and self.nav_goal_handle:
-            self.nav_client.cancel_goal_async(self.nav_goal_handle)
+        self._cancel_nav_goal()
         return "SYNC_SUCCESS"
 
     def dispatch_engage_brakes(self):
-        self.get_logger().info("Dispatched: Engage_Wheel_Brakes → Publishing zero velocity to hold base stable")
-        twist = Twist()
-        self.cmd_vel_pub.publish(twist)
+        self.get_logger().info("Dispatched: Engage_Wheel_Brakes → cancelling active Nav2 goal to hold base stable")
+        self._cancel_nav_goal()
         return "SYNC_SUCCESS"
+
+    def _cancel_nav_goal(self):
+        """Cancel the active Nav2 goal, if any (never publishes velocities directly)."""
+        if self.is_navigating and self.nav_goal_handle:
+            self.nav_client.cancel_goal_async(self.nav_goal_handle)
 
     def dispatch_noop_arm(self):
         self.get_logger().warn("Dispatched: Arm action called but no arm present on TurtleBot Burger — no-op")
@@ -1134,12 +836,6 @@ class OntologyNode(Node):
         
         status = future.result().status
         if status == 4: # SUCCEEDED
-            if len(self.nav_waypoints) > 0:
-                nx, ny = self.nav_waypoints.pop(0)
-                self.get_logger().info(f"Intermediate waypoint reached. Sending next waypoint to ({nx}, {ny})")
-                self.send_nav_goal(nx, ny)
-                return
-
             for fact_name in self.pending_facts:
                 self.asserted_facts.add(fact_name)
                 self.get_logger().info(f"[ONTO] Fact={fact_name} asserted into live graph upon Nav completion.")
@@ -1148,7 +844,6 @@ class OntologyNode(Node):
             self.get_logger().info("Navigation goal reached successfully under ontology guidance.")
         else:
             self.get_logger().warn(f"Navigation goal failed or canceled (Status: {status}). Facts not asserted.")
-            self.nav_waypoints.clear()
         self.pending_facts.clear()
 
 def main(args=None):
