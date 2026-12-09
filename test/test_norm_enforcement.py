@@ -369,3 +369,31 @@ def test_exit_without_active_derogation_is_a_noop_and_run_log_written(ontology_n
     with open(path.replace(".owl", ".jsonl")) as f:
         lines = [json.loads(line) for line in f]
     assert any(e["kind"] == "norm" for e in lines)
+
+
+def test_rejected_goal_backs_off_instead_of_resending_every_cycle(ontology_node):
+    """Phase 16: while Nav2's navigator is inactive, a rejected goal is not resent each cycle."""
+    node, _, _, _ = ontology_node
+    sent = []
+
+    class _Handle:
+        accepted = False
+
+    class _Future:
+        def add_done_callback(self, cb):
+            cb(self)
+
+        def result(self):
+            return _Handle()
+
+    node.nav_client.server_is_ready = lambda: True
+    node.nav_client.send_goal_async = lambda goal: sent.append(goal) or _Future()
+    sits(node, "At_Base_Station_Sit")
+    for _ in range(3):
+        node.reason_cycle()
+    assert len(sent) == 1                      # rejected once, then backing off
+    assert node.is_navigating is False
+    assert "Robot_At_Shelf_Fact" not in node.pending_facts
+    node.robot_if._reject_until = 0.0          # backoff elapsed
+    node.reason_cycle()
+    assert len(sent) == 2
