@@ -548,7 +548,9 @@ class OntologyNode(Node):
                 if fact:
                     self.asserted_facts.add(fact.name)
                     self.get_logger().info(f"[ONTO] Fact={fact.name} asserted into live graph.")
-        elif status == "ASYNC_STARTED":
+        elif status == "ASYNC_STARTED" and self.is_navigating:
+            # (a goal rejected synchronously has already reset is_navigating:
+            # adding its facts as pending would block the one-shot action forever)
             for fact in est_facts:
                 if fact:
                     self.pending_facts.add(fact.name)
