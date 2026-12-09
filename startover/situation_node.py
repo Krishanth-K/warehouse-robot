@@ -61,7 +61,7 @@ class SituationNode(Node):
         self.current_x = 0.0
         self.current_y = 0.0
         self.human_near = False
-        self.maintenance_active = False  # tracked only; no Maintenance_In_Progress_Sit individual yet
+        self.maintenance_active = False
         self.path_crosses_restricted = False
         self.asserted_facts = set()
         self.line_arrival_time = None   # when the robot reached the line holding the box
@@ -206,6 +206,10 @@ class SituationNode(Node):
 
         if self.human_near:
             active.append("Human_Proximity_Sit")
+
+        if self.maintenance_active:
+            # Created in memory by ontology_node (not in M0 yet)
+            active.append("Maintenance_In_Progress_Sit")
 
         if self.path_crosses_restricted:
             if (self.get_clock().now() - self.last_plan_time).nanoseconds / 1e9 > 5.0:

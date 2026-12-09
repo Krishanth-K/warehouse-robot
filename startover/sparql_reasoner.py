@@ -299,6 +299,24 @@ def record_in_memory_derogation(world, norm_name: str, derogation_name: Optional
     return derog
 
 
+# Situations the recognizer may publish that M0 does not (yet) define. They are
+# created in memory only, so no ontology file is edited (ROADMAP rule R1).
+RUNTIME_SITUATIONS = ("Maintenance_In_Progress_Sit",)
+
+
+def ensure_runtime_situation(world, name: str):
+    """Return the Situation individual `name`, creating it in memory if it is a known runtime situation."""
+    existing = world.search_one(iri=f"*#{name}")
+    if existing is not None or name not in RUNTIME_SITUATIONS:
+        return existing
+    ewhr_ns = world.get_ontology("file://ewhr#")
+    situation_cls = getattr(ewhr_ns, "Situation", None)
+    if situation_cls is None:
+        return None
+    with ewhr_ns:
+        return situation_cls(name, namespace=ewhr_ns)
+
+
 def clear_in_memory_derogation(world, norm_name: str, derogation_name: Optional[str] = None) -> None:
     """Remove a runtime in-memory `nep:Derogation` individual for `norm_name`."""
     ewhr_ns = world.get_ontology("file://ewhr#")

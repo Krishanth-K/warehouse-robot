@@ -332,3 +332,22 @@ def test_brake_and_trajectory_dispatch_cancel_the_active_nav_goal(ontology_node)
     node.is_navigating = False
     assert node.dispatch_engage_brakes() == "SYNC_SUCCESS"
     assert len(cancelled) == 2
+
+
+def test_runtime_maintenance_situation_is_created_in_memory(ontology_node):
+    """Maintenance_In_Progress_Sit is not in M0: it is created in memory and resolves cleanly."""
+    import json
+    node, _, _, telemetry = ontology_node
+
+    node.situations_callback(
+        String(data=json.dumps(["At_Base_Station_Sit", "Maintenance_In_Progress_Sit"]))
+    )
+    node.nav_client.server_is_ready = lambda: False
+    node.reason_cycle()
+    assert node._resolved_sit_names == {"At_Base_Station_Sit", "Maintenance_In_Progress_Sit"}
+    assert node.world.search_one(iri="*#Maintenance_In_Progress_Sit") is not None
+
+    # Unknown names are still rejected (no silent creation)
+    node.situations_callback(String(data=json.dumps(["Totally_Unknown_Sit"])))
+    node.reason_cycle()
+    assert node._resolved_sit_names == set()
