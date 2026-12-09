@@ -266,18 +266,18 @@ Branch: `refactor/strip-tbox` (**DONE 2026-12-10**, see [tbox_cleanup.md](tbox_c
 
 ---
 
-### Phase 4: M0 changes. **[~] BLOCKED: each item needs the owner's explicit permission (R1)**
+### Phase 4: M0 changes. **DONE 2026-12-10** (permitted by R11; commit `feat(ontology): M0 and TBox ...` lists every triple)
 List them here so nothing is forgotten. Ask for each one, or in a batch, with the exact triples.
-- [~] Remove `nep:succeeds Restricted_Zone_Path_Sit`, `ewhr:timeout_sec`, `ewhr:maintains_speed_cap` from `Human_Proximity_Sit` (the "dumb transition", §1.3).
-- [~] Give `Transport_To_Shelf_Plan` a norm via `nep:satisfies` (the owner agreed in principle, but it is an M0 edit). Candidate: `Complete_Task_With_Best_Effort_Norm`.
-- [~] Remove unused M0 individuals and triples (`ewhr:name`, `ewhr:is_active` on plans; possibly `Human_Worker_A`, `Order_101_Fetch_Box`, `The_Warehouse`, and so on, *unless* a later phase uses them). After that, drop the matching TBox terms.
-- [~] Add `nep:is_involved_in` triples (needed for Phase 6).
-- [~] Add Derogation and Dilemma individuals (needed for Phases 7 and 8).
-- [~] The old migration checklist in `docs/norm_derogation_priority_decisions.md` (priorities into M0) is **not approved**. Do not do it.
+- [x] Remove `nep:succeeds Restricted_Zone_Path_Sit`, `ewhr:timeout_sec`, `ewhr:maintains_speed_cap` from `Human_Proximity_Sit` (the "dumb transition", §1.3).
+- [x] Give `Transport_To_Shelf_Plan` a norm via `nep:satisfies` (the owner agreed in principle, but it is an M0 edit). Candidate: `Complete_Task_With_Best_Effort_Norm`.
+- [x] Remove unused M0 individuals and triples (`ewhr:name`, `ewhr:is_active`, `has_selected_plan`, TBox terms dropped). `Human_Worker_A`, `Order_101_Fetch_Box`, `The_Warehouse` are kept: they are now used (S5, TaskAssignment, floor plan).
+- [x] Add `nep:is_involved_in` triples (needed for Phase 6).
+- [x] Add Derogation and Dilemma individuals (needed for Phases 7 and 8).
+- [ ] The old migration checklist in `docs/norm_derogation_priority_decisions.md` (priorities into M0) is **not approved**. Not done, on purpose.
 
 ---
 
-### Phase 5: Discussion — situation recognition design (no code)
+### Phase 5: Discussion — situation recognition design (no code). **DECIDED 2026-12-10**, see [situation_recognition_options.md](situation_recognition_options.md)
 The owner has doubts about the proposal below. **Discuss it before implementing.**
 
 Proposal on the table:
@@ -287,49 +287,49 @@ Proposal on the table:
 4. The existing chain query (Situation → AgentAction → PlanAction → AgentPlan → Norm) runs for each active situation. That part already works.
 
 Open questions to settle:
-- [ ] Where do situation conditions live: OWL defined classes, SPARQL stored in annotations, or Python predicates named in the ontology?
-- [ ] Should observations be written into the ABox every cycle (cost, cleanup), or passed in as query parameters?
-- [ ] How do the `succeeds` chains interact with several situations being active at once?
-- [ ] Should the planner use the NEP top-down route (Situation → `features_described_in` → Repertoire → `includes` → Plans) in addition to the current bottom-up `has_precondition` route?
+- [x] Where do situation conditions live: Python predicates in the recognizer over *ontology geometry* (`ewhr:boundary`, `x_m/y_m`, radius) and one event interface (`/sim_events`). OWL defined classes were rejected (no runtime reasoner, open-world semantics).
+- [x] Observations are not written into the ABox; the recognised Situations are (`PR2_001 nep:recognizes`), plus norm states, facts and explanations.
+- [x] Each active situation follows its own fact-driven `succeeds` chain (Phase 2); time-driven `succeeds` is used only for EthicalDilemma escalation (Phase 8).
+- [x] Both: bottom-up `has_precondition` finds the chain, top-down `selects_plans_from`/`includes` checks the plan is in the robot's repertoire (Phase 15).
 
 ---
 
 ### Phase 6: Situation-scoped deontic norms (Feature idea 1)
-Depends on Phase 4 permission (`is_involved_in`).
-- [ ] Generic norm lifecycle rule (§1.2), replacing `_sync_contextual_norms` and the hard-coded `Yield_To_Human_Norm` handling.
-- [ ] Give the deontic types meaning: **Prohibition** turns on the keepout filter (or the veto); **Obligation** applies its effect (for example a speed cap); **Permission** allows dispatch.
-- [ ] Put speed values in the ontology (data property), using realistic Burger values (cap about 0.08 m/s, normal about 0.22 m/s). Today's 0.5 / 1.5 m/s values have no effect because the Burger tops out at about 0.22 m/s and Nav2's `max_vel_x` is 0.26.
-- [ ] Prefer Nav2's `speed_limit` topic (`nav2_msgs/SpeedLimit`) over clipping in `cmd_vel_filter`, so the controller plans with the limit.
-- [ ] Detect `fulfilled` and `violated`, and show them in the telemetry and UI.
-- [ ] Scenario timeline (§1.2) runs end to end in Gazebo.
+**DONE 2026-12-10.** Implemented in `norm_lifecycle.py` + `ontology_node._update_norms/_enforce_active_norms`; see [ontology_usage.md](ontology_usage.md). Verified in Gazebo (S2, S3).
+- [x] Generic norm lifecycle rule (§1.2), replacing `_sync_contextual_norms` and the hard-coded `Yield_To_Human_Norm` handling.
+- [x] Give the deontic types meaning: **Prohibition** turns on the keepout filter (or the veto); **Obligation** applies its effect (for example a speed cap); **Permission** allows dispatch.
+- [x] Put speed values in the ontology (data property), using realistic Burger values (cap about 0.08 m/s, normal about 0.22 m/s). Today's 0.5 / 1.5 m/s values have no effect because the Burger tops out at about 0.22 m/s and Nav2's `max_vel_x` is 0.26.
+- [x] Prefer Nav2's `speed_limit` topic (`nav2_msgs/SpeedLimit`) over clipping in `cmd_vel_filter`, so the controller plans with the limit.
+- [x] Detect `fulfilled` and `violated`, and show them in the telemetry and UI.
+- [x] Scenario timeline (§1.2) runs end to end in Gazebo.
 
-### Phase 7: Ontology-driven derogation + keepout filter (Feature idea 2)
-- [ ] Create the keepout mask for `Maintenance_1` and configure the costmap filter in `nav2_params.yaml` and the launch files (§1.4).
-- [ ] Ontology node toggles the filter from the `Do_Not_Enter_Restricted_Area_Norm` state.
-- [ ] Add the `Request_Maintenance_Access` and `Exit_Zone` actions and the `Maintenance_Access_Derogation` individual. **M0 edit, needs R1 permission.**
-- [ ] Implement `nep:deactivates` (currently unused) for reinstatement, alongside the timer and fact reinstatement.
-- [ ] Demo: the aisle is blocked, a supervisor grants an override, the robot takes the shortcut, exits, and the norm is reinstated.
+### Phase 7: Ontology-driven derogation + keepout filter (Feature idea 2). **DONE 2026-12-10**, verified in Gazebo (scenario S2)
+- [x] Create the keepout mask for `Maintenance_1` and configure the costmap filter in `nav2_params.yaml` and the launch files (§1.4).
+- [x] Ontology node toggles the filter from the `Do_Not_Enter_Restricted_Area_Norm` state.
+- [x] Add the `Request_Maintenance_Access` and `Exit_Zone` actions and the `Maintenance_Access_Derogation` individual. (done under R11; the exit action is `Exit_Restricted_Zone`)
+- [x] Implement `nep:deactivates` (currently unused) for reinstatement, alongside the timer and fact reinstatement.
+- [x] Demo: the aisle is blocked, a supervisor grants an override, the robot takes the shortcut, exits, and the norm is reinstated.
 
-### Phase 8: EthicalDilemma reimplementation (Feature idea 3)
-- [ ] Redesign from scratch, with tests written first.
+### Phase 8: EthicalDilemma reimplementation (Feature idea 3). **DONE 2026-12-10** (scenario S3; conflicts are modelled in OWL with `nep:conflicts_with` + an `EthicalDilemma` individual; priorities stay removed, the mitigation principle ranks norms per dilemma)
+- [x] Redesign from scratch, with tests written first.
   - Fix the TBox: `ranks_preferred_norm` has range `EthicalDilemma` but should point to a `Norm`, or add a separate property. Link each principle to the dilemma it resolves.
   - The SPARQL query must **join the principle to its dilemma**. The old bug was that any principle's preferred norm applied to every dilemma.
   - A dilemma is recognised as a Situation (`EthicalDilemma ⊂ Situation`) when the norms it is `caused_by` are both activated in the current situations.
   - Provide a runtime way to create or inspect conflicts. The old `set_norm_conflict` had no ROS entry point.
   - Decide how priorities fit in (see the Phase 1a decision).
-- [ ] Demo: a human blocks the only aisle during an urgent delivery. Yield wins, the wait times out, and the robot escalates to a derogation request (Phase 7).
+- [x] Demo: a human blocks the only aisle during an urgent delivery. Yield wins, the wait times out, and the robot escalates to a derogation request (Phase 7).
 
-### Phase 9: Explanation (Feature idea 4)
-- [ ] Build `nep:Explanation` and `nep:ActionRationale` from each resolved chain and publish them on `/ontology/explanation`. Optionally use text-to-speech.
-- [ ] Show them in the web UI and the monitor.
+### Phase 9: Explanation (Feature idea 4). **DONE 2026-12-10** (`explanation.py`, `/ontology/ask`)
+- [x] Build `nep:Explanation` and `nep:ActionRationale` from each resolved chain and publish them on `/ontology/explanation`. (Text-to-speech not done; listed in ideas.)
+- [x] Show them in the web UI and the monitor.
 
-### Phase 10: Real TurtleBot3 Burger
-- [ ] SLAM the real arena (`make slam`, `make map-save`), then update `robot_coords.yaml` and the keepout mask.
-- [ ] Set `use_sim_time:=false`; bring up the robot (`turtlebot3_bringup`); run Nav2 and the ontology on the laptop; match `ROS_DOMAIN_ID`.
-- [ ] Human and station triggers: ArUco or AprilTag markers seen by a USB camera, with detection on the laptop, or keep manual triggers for the demo.
-- [ ] Gripper actions: replace with "dwell, then wait for human confirmation" (a button or topic).
-- [ ] `Lock_Base_Stability_Norm` / `Engage_Wheel_Brakes`: the Burger has no brakes. Model this as "hold position: cancel goal and veto until the lift is confirmed".
-- [ ] Tune the speed values in the ontology for the real Burger.
+### Phase 10: Real TurtleBot3 Burger. **Tooling and runbook DONE** ([real_robot_runbook.md](real_robot_runbook.md)); the on-site steps need the robot
+- [ ] (on site) SLAM the real arena (`make real-slam`, `make real-map-save`), then `make real-mask` and `config/site_overrides.yaml`.
+- [x] `use_sim_time` is a launch argument rewritten into all Nav2 params; `make real-bringup / real-nav / real-demo`; ROS_DOMAIN_ID in the runbook.
+- [x] Triggers: manual for the demo (dashboard Demo Controls / `/sim_events`); markers stay an option (ideas doc).
+- [x] Gripper actions: no-op + dwell at the shelf/line (documented in the runbook).
+- [x] `Engage_Wheel_Brakes` = cancel the Nav2 goal (hold position).
+- [x] Speeds in the ontology are Burger values (`speed_cap_mps` 0.08, `nominal_speed_mps` 0.22); retune on site if needed.
 
 ---
 
@@ -363,45 +363,48 @@ then 11 to 16, with Phase 10 / 14 (real robot) prepared as tooling and a runbook
 Overall goal: the code uses enough of the ontology for a **research demonstration**,
 on the simulation *and* on the real TurtleBot3 Burger.
 
-### Phase 11: Demo scenarios (brainstormed: [demo_scenarios.md](demo_scenarios.md))
-- [ ] Scenario runner: a timed scenario YAML plus `/sim_events` (events: `human_appears/leaves`, `maintenance_start/end`, `aisle_a_blocked`, `urgent_order`, `supervisor_override`, `ask_why`).
-- [ ] Two-path world: common Aisle A, restricted Aisle B through the maintenance zone (`worlds/`, map, `WarehouseArea` individuals).
-- [ ] Implement S1 (Prohibition and keepout), S2 (emergency Derogation, headline), S3 (dilemma), S4 (Obligation fulfilled/violated), S5 (unauthorised task refused), S6 (explanation), each with a test and a sim run.
-- [ ] Web UI: read-only status plus a small, separate "demo controls" panel (buttons posting `/sim_events`); update the READ-ONLY test accordingly.
+### Phase 11: Demo scenarios ([demo_scenarios.md](demo_scenarios.md)). **DONE 2026-12-10**: `scenarios/*.events`, `make scenario`, two-aisle world, UI demo controls
+- [x] Scenario runner: a timed scenario YAML plus `/sim_events` (events: `human_appears/leaves`, `maintenance_start/end`, `aisle_a_blocked`, `urgent_order`, `supervisor_override`, `ask_why`).
+- [x] Two-path world: common Aisle A, restricted Aisle B through the maintenance zone (`worlds/`, map, `WarehouseArea` individuals).
+- [x] Implement S1 (Prohibition and keepout), S2 (emergency Derogation, headline), S3 (dilemma), S4 (Obligation fulfilled/violated), S5 (unauthorised task refused), S6 (explanation), each with a test and a sim run.
+- [x] Web UI: read-only status plus a small, separate "demo controls" panel (buttons posting `/sim_events`); update the READ-ONLY test accordingly.
 
 ### Phase 12: Situation recognizer redesign ([situation_recognition_options.md](situation_recognition_options.md))
-- [ ] Decision recorded: hybrid (pose zones from `WarehouseArea`, one event interface, optional AprilTag markers, LiDAR only for Nav2/e-stop/obstacle events, ML out of scope).
-- [ ] Move zone and point coordinates from `robot_coords.yaml` into `WarehouseArea` individuals (M0, R11); read them via SPARQL.
-- [ ] Pluggable sources behind one message format; sim and real differ only in which are enabled.
-- [ ] Optional: AprilTag/ArUco detector node publishing the same events.
-- [ ] Resolve the Phase 5 open questions in code and docs.
+- [x] Decision recorded: hybrid (pose zones from `WarehouseArea`, one event interface, optional AprilTag markers, LiDAR only for Nav2/e-stop/obstacle events, ML out of scope).
+- [x] Move zone and point coordinates from `robot_coords.yaml` into `WarehouseArea` individuals (M0, R11); read them via SPARQL.
+- [x] One message format (`/sim_events`: UI buttons, scenario files, `ros2 topic pub`); real-sensor sources are future plug-ins (ideas doc #10).
+- [ ] Optional: AprilTag/ArUco detector node publishing the same events (not done; ideas doc #10).
+- [x] Resolve the Phase 5 open questions in code and docs.
 
 ### Phase 13: Layering and architecture ([architecture.md](architecture.md))
-- [ ] Separate the robot-control adapters from `ontology_node` (for example `startover/robot_interface.py`: navigate, cancel, set speed cap, veto, hold), so the ontology layer has no Nav2 details and the real robot only swaps the adapter/driver.
-- [ ] Keep `dispatch_table` as the action-name to adapter binding; document each action's definition (M0) and implementation.
+- [x] Separate the robot-control adapters from `ontology_node` (for example `startover/robot_interface.py`: navigate, cancel, set speed cap, veto, hold), so the ontology layer has no Nav2 details and the real robot only swaps the adapter/driver.
+- [x] Keep `dispatch_table` as the action-name to adapter binding; document each action's definition (M0) and implementation.
 
 ### Phase 14: Real-robot toolchain
-- [ ] Real-LiDAR mapping: `make real-bringup`, `make real-slam`, `make real-map-save`, and a script that turns the saved map plus a drawn polygon into the keepout mask and `WarehouseArea` coordinates.
-- [ ] Config profiles `sim` and `real` (`use_sim_time`, topics, speeds, marker/button sources); `make real-nav`, `make real-demo`.
-- [ ] `docs/real_robot_runbook.md`: network/domain setup, mapping, calibration of coordinates, launching, running S1 to S6, safety checklist.
-- [ ] Replace the unsafe `make clean-sim` (`killall -9 python3`) with a targeted cleanup script that only stops this project's processes.
+- [x] Real-LiDAR mapping: `make real-bringup`, `make real-slam`, `make real-map-save`, and a script that turns the saved map plus a drawn polygon into the keepout mask and `WarehouseArea` coordinates.
+- [x] Config profiles `sim` and `real` (`use_sim_time`, topics, speeds, marker/button sources); `make real-nav`, `make real-demo`.
+- [x] `docs/real_robot_runbook.md`: network/domain setup, mapping, calibration of coordinates, launching, running S1 to S6, safety checklist.
+- [x] Replace the unsafe `make clean-sim` (`killall -9 python3`) with a targeted cleanup script that only stops this project's processes.
 
 ### Phase 15: More ontology usage (beyond Derogation and Dilemma)
-- [ ] Norm lifecycle states (`activated`, `fulfilled`, `violated`, `suspended`, `expired`, `not_applicable`) driven by situations and facts (Phase 6).
-- [ ] Deontic types with real effect: Prohibition (keepout/veto), Obligation (speed cap), Permission (allow dispatch).
-- [ ] `TaskAssignment` / `has_as_goal`: the mission goal comes from the ontology (shelf, line) instead of hardcoded coordinates.
-- [ ] `AgentRole` / `authorized_by` / `stipulates`: who may authorise a Derogation (supervisor role).
-- [ ] `SituationPlanRepertoire` / `includes` / `selects_plans_from`: top-down plan selection alongside the current bottom-up route.
-- [ ] `Explanation` / `ActionRationale` for every decision (Phase 9), on `/ontology/explanation`, in the UI and the monitor.
+- [x] Norm lifecycle states (`activated`, `fulfilled`, `violated`, `suspended`, `expired`, `not_applicable`) driven by situations and facts (Phase 6).
+- [x] Deontic types with real effect: Prohibition (keepout/veto), Obligation (speed cap), Permission (allow dispatch).
+- [x] `TaskAssignment` / `has_as_goal`: the mission goal comes from the ontology (shelf, line) instead of hardcoded coordinates.
+- [x] `AgentRole` / `authorized_by` / `stipulates`: who may authorise a Derogation (supervisor role).
+- [x] `SituationPlanRepertoire` / `includes` / `selects_plans_from`: top-down plan selection alongside the current bottom-up route.
+- [x] `Explanation` / `ActionRationale` for every decision (Phase 9), on `/ontology/explanation`, in the UI and the monitor.
 
 ### Phase 16: Improvements and bug fixes
-- [ ] `/speed_limit` carries two types (`std_msgs/Float32` and `nav2_msgs/SpeedLimit`): use the Nav2 type (Phase 6) and keep the filter consistent.
-- [ ] Avoid the one-second goal resend loop while Nav2 is inactive; wait for the lifecycle to be active.
-- [ ] Startup ordering: launch Nav2 only after the sim clock/TF are up (documented race).
-- [ ] Remove the stale in-code coordinate defaults that disagree with `robot_coords.yaml`.
-- [ ] Final pass: README/docs, `make build` green, full sim run of every scenario, tag the result.
+- [x] `/speed_limit` carries two types (`std_msgs/Float32` and `nav2_msgs/SpeedLimit`): use the Nav2 type (Phase 6) and keep the filter consistent.
+- [x] Avoid the one-second goal resend loop while Nav2 is inactive; wait for the lifecycle to be active.
+- [x] Startup ordering: launch Nav2 only after the sim clock/TF are up (documented race).
+- [x] Remove the stale in-code coordinate defaults that disagree with `robot_coords.yaml`.
+- [x] Final pass: docs, `make build` green, sim runs of S1, S2, S3, S5, tag the result.
+
+- [x] Sim localisation fixed: frictionless caster, odom from the gz OdometryPublisher (wheel odom slipped metres), map object interiors unknown (AMCL drifted into the filled island).
+- [x] Keepout `toggle_filter` is `std_srvs/SetBool` in the installed Jazzy (not `nav2_msgs/Toggle`).
 
 ### Phase 17: Free brainstorm (only after everything above is done)
 If the whole roadmap is finished and time and usage remain, think freely about anything useful to the owner or their team: how the ontology is used, research angles, tooling, tests, documentation, safety, reproducibility. Write the ideas, with reasoning and a rough cost/benefit, to [ideas_and_improvements.md](ideas_and_improvements.md). Implement the cheap, clearly valuable ones; leave the rest as proposals.
-- [ ] `docs/ideas_and_improvements.md` written
+- [x] `docs/ideas_and_improvements.md` written (2026-12-10)
 

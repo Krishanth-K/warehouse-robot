@@ -69,16 +69,9 @@ Individual: ewhr:agent_goal	      Types: ewhr:situation_type
 DataType:     nep:string
 	      EquivalentTo: xsd:string
 
-DataProperty: ewhr:is_active
-	      Domain: ewhr:AgentPlan
-	      Range:  xsd:boolean
-
-DataProperty: ewhr:name
-	      Domain: ewhr:AgentPlan
-	      Range:  xsd:string
-
 # Temporal escalation: how many seconds a Situation persists before
-# the reasoner transitions to its nep:succeeds successor.
+# the reasoner transitions to its nep:succeeds successor (used by the
+# EthicalDilemma escalation, ROADMAP Phase 8).
 DataProperty: ewhr:timeout_sec
 	      Domain: ewhr:Situation
 	      Range:  xsd:float
@@ -88,12 +81,6 @@ DataProperty: ewhr:timeout_sec
 DataProperty: ewhr:requires_fact
 	      Domain: ewhr:Situation
 	      Range:  xsd:string
-
-# Speed cap flag: if "true", the active Situation requires reduced speed
-# and the reasoner must NOT reset the speed limit to default.
-DataProperty: ewhr:maintains_speed_cap
-	      Domain: ewhr:Situation
-	      Range:  xsd:boolean
 
 # One-shot guard: if "true", the AgentAction must execute at most once
 # per mission phase (determined by its established Fact being asserted).
@@ -129,6 +116,76 @@ ObjectProperty: ewhr:has_floor_plan_with
 ObjectProperty: ewhr:situation_type_prop
 		Domain:  ewhr:Situation
 		Range:	 ewhr:situation_type
+
+# ====================================================================
+#  Added 2026-12-10 (ROADMAP Phases 4-15): vocabulary the code reads
+# ====================================================================
+
+# --- Norm lifecycle and deontic effects (Phase 6) ---
+# A norm is fulfilled once this Fact has been established.
+ObjectProperty: ewhr:fulfilled_by
+		Domain:  ewhr:Norm
+		Range:	 ewhr:Fact
+
+# Obligation effect: maximum speed (m/s) while the norm is activated.
+DataProperty: ewhr:speed_cap_mps
+	      Domain: ewhr:Norm
+	      Range:  xsd:float
+
+# Robot's normal cruising speed (m/s) when no speed obligation is active.
+DataProperty: ewhr:nominal_speed_mps
+	      Domain: ewhr:Robot
+	      Range:  xsd:float
+
+# Prohibition effect: the area the norm forbids entering (keepout + violation check).
+ObjectProperty: ewhr:restricts_area
+		Domain:  ewhr:Norm
+		Range:	 ewhr:WarehouseArea
+
+# --- Derogation (Phase 7) ---
+# Safety upper bound on how long a derogation may stay active.
+DataProperty: ewhr:max_duration_sec
+	      Domain: nep:Derogation
+	      Range:  xsd:float
+
+# Which role may authorise which derogation (Phase 15, AgentRole).
+ObjectProperty: ewhr:authorizes
+		Domain:  nep:AgentRole
+		Range:	 nep:Derogation
+
+# --- EthicalDilemma (Phase 8) ---
+# Links a mitigation principle to the dilemma it resolves.
+ObjectProperty: ewhr:resolves_dilemma
+		Domain:  nep:DilemmaMitigationPrinciple
+		Range:	 nep:EthicalDilemma
+
+# A derogation that, once active, removes the conflict (alternative found).
+ObjectProperty: ewhr:resolved_by
+		Domain:  nep:EthicalDilemma
+		Range:	 nep:Derogation
+
+# --- Warehouse geometry (Phase 12): the ontology is the map of meaning ---
+DataProperty: ewhr:x_m
+	      Range:  xsd:float
+DataProperty: ewhr:y_m
+	      Range:  xsd:float
+# Polygon "x1,y1 x2,y2 ..." in the map frame (metres).
+DataProperty: ewhr:boundary
+	      Domain: ewhr:WarehouseArea
+	      Range:  xsd:string
+DataProperty: ewhr:proximity_radius_m
+	      Range:  xsd:float
+
+# --- Task assignment (Phase 15) ---
+ObjectProperty: ewhr:pickup_from
+		Domain:  nep:TaskAssignment
+		Range:	 ewhr:WarehouseObject
+ObjectProperty: ewhr:deliver_to
+		Domain:  nep:TaskAssignment
+		Range:	 ewhr:WarehouseObject
+ObjectProperty: ewhr:starts_from
+		Domain:  nep:TaskAssignment
+		Range:	 ewhr:WarehouseArea
 
 # ====================================================================
 #  EWHR M0 Object Model Instances - defined in separate file

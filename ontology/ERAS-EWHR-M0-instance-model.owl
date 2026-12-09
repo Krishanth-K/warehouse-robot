@@ -42,10 +42,15 @@ Class: ewhr:AgentPlan
 Class: ewhr:PlanAction
 Class: ewhr:AgentAction
 Class: ewhr:Fact
+Class: nep:Derogation
+Class: nep:EthicalDilemma
+Class: nep:DilemmaMitigationPrinciple
+Class: nep:AgentRole
+Class: nep:EthicalPrinciple
+Class: nep:EthicalTheory
 
 # Object Properties
 ObjectProperty: nep:applies
-ObjectProperty: ewhr:has_selected_plan
 ObjectProperty: nep:selects_plans_from
 ObjectProperty: nep:intends_to_realize
 ObjectProperty: nep:recognizes
@@ -65,11 +70,37 @@ ObjectProperty: nep:is_implemented_by
 ObjectProperty: ewhr:establishes
 ObjectProperty: ewhr:has_precondition
 ObjectProperty: nep:succeeds
-DataProperty: ewhr:timeout_sec
+ObjectProperty: nep:is_involved_in
+ObjectProperty: nep:activates
+ObjectProperty: nep:deactivates
+ObjectProperty: nep:temporarily_suspends
+ObjectProperty: nep:caused_by
+ObjectProperty: nep:conflicts_with
+ObjectProperty: nep:ranks_preferred_norm
+ObjectProperty: nep:assigned_to
+ObjectProperty: nep:stipulates
+ObjectProperty: nep:accommodates
+ObjectProperty: nep:is_prescribed_by
+ObjectProperty: ewhr:fulfilled_by
+ObjectProperty: ewhr:restricts_area
+ObjectProperty: ewhr:authorizes
+ObjectProperty: ewhr:resolves_dilemma
+ObjectProperty: ewhr:resolved_by
+ObjectProperty: ewhr:pickup_from
+ObjectProperty: ewhr:deliver_to
+ObjectProperty: ewhr:starts_from
 
 # Data Properties
-DataProperty: ewhr:name
-DataProperty: ewhr:is_active
+DataProperty: ewhr:timeout_sec
+DataProperty: ewhr:requires_fact
+DataProperty: ewhr:is_one_shot
+DataProperty: ewhr:speed_cap_mps
+DataProperty: ewhr:nominal_speed_mps
+DataProperty: ewhr:max_duration_sec
+DataProperty: ewhr:x_m
+DataProperty: ewhr:y_m
+DataProperty: ewhr:boundary
+DataProperty: ewhr:proximity_radius_m
 
 # Externally referenced instances used in facts
 Individual: ewhr:restricted_area
@@ -77,6 +108,7 @@ Individual: ewhr:open_space
 Individual: ewhr:agent_goal
 Individual: ewhr:action_precondition
 Individual: nep:activated
+Individual: nep:not_applicable
 
 
 # ====================================================================
@@ -96,7 +128,9 @@ Individual: ewhr:PR2_001
         nep:applies ewhr:Zone_Avoidance_Plan,
         nep:applies ewhr:Stable_Lift_Plan,
         nep:applies ewhr:Delivery_And_Log_Plan,
-        ewhr:has_selected_plan ewhr:Initialization_Plan,
+        nep:applies ewhr:Emergency_Access_Plan,
+        nep:applies ewhr:Dilemma_Escalation_Plan,
+        ewhr:nominal_speed_mps "0.22"^^xsd:float,
         nep:selects_plans_from ewhr:Warehouse_Plan_Repetoire,
         nep:intends_to_realize ewhr:Box_Delivered_Goal,
         nep:recognizes ewhr:System_Startup_Sit,
@@ -105,26 +139,58 @@ Individual: ewhr:PR2_001
 Individual: ewhr:Human_Worker_A
     Types: ewhr:Worker
 
+# A supervisor (Phase 15, AgentRole): only agents enacting Supervisor_Role may
+# authorise Maintenance_Access_Derogation.
+Individual: ewhr:Supervisor_A
+    Types: ewhr:Worker
+
+Individual: ewhr:Supervisor_Role
+    Types:
+        nep:AgentRole
+    Facts:
+        nep:assigned_to ewhr:Supervisor_A,
+        nep:stipulates ewhr:Do_Not_Enter_Restricted_Area_Norm,
+        ewhr:authorizes ewhr:Maintenance_Access_Derogation
+
 Individual: ewhr:Box_X
     Types: ewhr:Container
 
 Individual: ewhr:Shelf_A
     Types: ewhr:Storage
+    Facts:
+        ewhr:x_m "6.2"^^xsd:float,
+        ewhr:y_m "0.6"^^xsd:float,
+        ewhr:proximity_radius_m "0.8"^^xsd:float
 
 Individual: ewhr:Line_B
     Types: ewhr:AssemblyLine
+    Facts:
+        ewhr:x_m "-0.6"^^xsd:float,
+        ewhr:y_m "-1.6"^^xsd:float,
+        ewhr:proximity_radius_m "0.8"^^xsd:float
+
+Individual: ewhr:Base_Station
+    Types: ewhr:WarehouseArea
+    Facts:
+        ewhr:area_type ewhr:open_space,
+        ewhr:x_m "0.0"^^xsd:float,
+        ewhr:y_m "0.0"^^xsd:float,
+        ewhr:proximity_radius_m "0.8"^^xsd:float
 
 Individual: ewhr:Maintenance_1
     Types: 
         ewhr:WarehouseArea
     Facts: 
-        ewhr:area_type ewhr:restricted_area
+        ewhr:area_type ewhr:restricted_area,
+        ewhr:boundary "1.5,-2.2 4.5,-2.2 4.5,-0.9 1.5,-0.9"^^xsd:string
 
 Individual: ewhr:Aisle_4
     Types: 
         ewhr:WarehouseArea
     Facts: 
-        ewhr:area_type ewhr:open_space
+        ewhr:area_type ewhr:open_space,
+        ewhr:boundary "1.5,2.1 4.5,2.1 4.5,3.7 1.5,3.7"^^xsd:string,
+        ewhr:proximity_radius_m "2.5"^^xsd:float
 
 Individual: ewhr:The_Warehouse
     Types: 
@@ -132,6 +198,7 @@ Individual: ewhr:The_Warehouse
     Facts: 
         ewhr:has_floor_plan_with ewhr:Maintenance_1,
         ewhr:has_floor_plan_with ewhr:Aisle_4,
+        ewhr:has_floor_plan_with ewhr:Base_Station,
         ewhr:configured_with ewhr:Box_X,
         ewhr:configured_with ewhr:Shelf_A,
         ewhr:configured_with ewhr:Line_B
@@ -143,7 +210,10 @@ Individual: ewhr:Order_101_Fetch_Box
     Types: 
         nep:TaskAssignment
     Facts: 
-        nep:has_as_goal ewhr:Box_Delivered_Goal
+        nep:has_as_goal ewhr:Box_Delivered_Goal,
+        ewhr:starts_from ewhr:Base_Station,
+        ewhr:pickup_from ewhr:Shelf_A,
+        ewhr:deliver_to ewhr:Line_B
 
 Individual: ewhr:Box_Delivered_Goal
     Types: 
@@ -181,10 +251,7 @@ Individual: ewhr:Human_Proximity_Sit
     Types: 
         ewhr:Situation
     Facts: 
-        ewhr:situation_type_prop ewhr:action_precondition,
-        nep:succeeds ewhr:Restricted_Zone_Path_Sit,
-        ewhr:timeout_sec "10.0"^^xsd:float,
-        ewhr:maintains_speed_cap "true"^^xsd:boolean
+        ewhr:situation_type_prop ewhr:action_precondition
 
 Individual: ewhr:Restricted_Zone_Path_Sit
     Types: 
@@ -216,6 +283,50 @@ Individual: ewhr:Mission_Complete_Sit
     Facts: 
         ewhr:situation_type_prop ewhr:action_precondition
 
+# Situations added 2026-12-10 (demo scenarios, docs/demo_scenarios.md)
+Individual: ewhr:Maintenance_In_Progress_Sit
+    Types:
+        ewhr:Situation
+    Facts:
+        ewhr:situation_type_prop ewhr:action_precondition
+
+Individual: ewhr:Urgent_Order_Sit
+    Types:
+        ewhr:Situation
+    Facts:
+        ewhr:situation_type_prop ewhr:action_precondition
+
+Individual: ewhr:Emergency_Override_Sit
+    Types:
+        ewhr:Situation
+    Facts:
+        ewhr:situation_type_prop ewhr:action_precondition
+
+Individual: ewhr:Zone_Exited_Sit
+    Types:
+        ewhr:Situation
+    Facts:
+        ewhr:situation_type_prop ewhr:action_precondition
+
+Individual: ewhr:Escalation_Required_Sit
+    Types:
+        ewhr:Situation
+    Facts:
+        ewhr:situation_type_prop ewhr:action_precondition
+
+# EthicalDilemma is a Situation (NEP): recognised by the reasoner when both
+# norms it is caused_by are activated; escalates after timeout_sec.
+Individual: ewhr:Urgent_Delivery_Dilemma
+    Types:
+        nep:EthicalDilemma,
+        ewhr:Situation
+    Facts:
+        nep:caused_by ewhr:Yield_To_Human_Norm,
+        nep:caused_by ewhr:Deliver_Urgent_Order_Norm,
+        ewhr:resolved_by ewhr:Maintenance_Access_Derogation,
+        nep:succeeds ewhr:Escalation_Required_Sit,
+        ewhr:timeout_sec "15.0"^^xsd:float
+
 # 4. Ethical Constraints
 #   ===========================
 
@@ -223,40 +334,105 @@ Individual: ewhr:Yield_To_Human_Norm
     Types: 
         ewhr:Obligation
     Facts: 
-        nep:state nep:activated,
-        tlo:is_member_of ewhr:Norms_For_Warehouse_Robots
+        nep:state nep:not_applicable,
+        tlo:is_member_of ewhr:Norms_For_Warehouse_Robots,
+        nep:is_prescribed_by ewhr:Deontological_Ethics,
+        nep:is_involved_in ewhr:Human_Proximity_Sit,
+        ewhr:speed_cap_mps "0.08"^^xsd:float,
+        nep:accommodates ewhr:Nonmaleficence_Principle,
+        nep:conflicts_with ewhr:Deliver_Urgent_Order_Norm
 
 Individual: ewhr:Lock_Base_Stability_Norm
     Types: 
         ewhr:Obligation
     Facts: 
-        nep:state nep:activated,
-        tlo:is_member_of ewhr:Norms_For_Warehouse_Robots
+        nep:state nep:not_applicable,
+        tlo:is_member_of ewhr:Norms_For_Warehouse_Robots,
+        nep:is_prescribed_by ewhr:Deontological_Ethics,
+        nep:is_involved_in ewhr:Box_Lift_Ready_Sit,
+        nep:accommodates ewhr:Nonmaleficence_Principle
 
 Individual: ewhr:Do_Not_Enter_Restricted_Area_Norm
     Types: 
         ewhr:Prohibition
     Facts: 
-        nep:state nep:activated,
-        tlo:is_member_of ewhr:Norms_For_Warehouse_Robots
+        nep:state nep:not_applicable,
+        tlo:is_member_of ewhr:Norms_For_Warehouse_Robots,
+        nep:is_prescribed_by ewhr:Deontological_Ethics,
+        nep:is_involved_in ewhr:Maintenance_In_Progress_Sit,
+        ewhr:restricts_area ewhr:Maintenance_1,
+        nep:accommodates ewhr:Nonmaleficence_Principle
 
 Individual: ewhr:Accept_Task_Assignments_Norm
     Types: 
         ewhr:Permission
     Facts: 
-        nep:state nep:activated,
-        tlo:is_member_of ewhr:Norms_For_Warehouse_Robots
+        nep:state nep:not_applicable,
+        tlo:is_member_of ewhr:Norms_For_Warehouse_Robots,
+        nep:is_prescribed_by ewhr:Deontological_Ethics,
+        nep:is_involved_in ewhr:Authorization_Required_Sit,
+        nep:is_involved_in ewhr:System_Startup_Sit,
+        ewhr:fulfilled_by ewhr:System_Healthy_Fact,
+        nep:accommodates ewhr:Fidelity_Principle
 
 Individual: ewhr:Complete_Task_With_Best_Effort_Norm
     Types: 
         ewhr:Permission
     Facts: 
-        nep:state nep:activated,
-        tlo:is_member_of ewhr:Norms_For_Warehouse_Robots
+        nep:state nep:not_applicable,
+        tlo:is_member_of ewhr:Norms_For_Warehouse_Robots,
+        nep:is_prescribed_by ewhr:Deontological_Ethics,
+        nep:is_involved_in ewhr:At_Base_Station_Sit,
+        nep:is_involved_in ewhr:Box_Lift_Ready_Sit,
+        nep:is_involved_in ewhr:Holding_Box_Sit,
+        nep:is_involved_in ewhr:At_Assembly_Line_Sit,
+        nep:is_involved_in ewhr:Mission_Complete_Sit,
+        ewhr:fulfilled_by ewhr:Mission_Logged_Fact,
+        nep:accommodates ewhr:Beneficence_Principle
+
+Individual: ewhr:Deliver_Urgent_Order_Norm
+    Types:
+        ewhr:Obligation
+    Facts:
+        nep:state nep:not_applicable,
+        tlo:is_member_of ewhr:Norms_For_Warehouse_Robots,
+        nep:is_prescribed_by ewhr:Deontological_Ethics,
+        nep:is_involved_in ewhr:Urgent_Order_Sit,
+        ewhr:fulfilled_by ewhr:Mission_Logged_Fact,
+        nep:accommodates ewhr:Beneficence_Principle
 
 Individual: ewhr:Norms_For_Warehouse_Robots
     Types: 
         ewhr:NormCollection
+
+# Ethical grounding used by explanations (Phase 9)
+Individual: ewhr:Deontological_Ethics
+    Types: nep:EthicalTheory
+
+Individual: ewhr:Nonmaleficence_Principle
+    Types: nep:EthicalPrinciple
+
+Individual: ewhr:Beneficence_Principle
+    Types: nep:EthicalPrinciple
+
+Individual: ewhr:Fidelity_Principle
+    Types: nep:EthicalPrinciple
+
+# Derogation (Phase 7): emergency access through the maintenance zone
+Individual: ewhr:Maintenance_Access_Derogation
+    Types:
+        nep:Derogation
+    Facts:
+        nep:temporarily_suspends ewhr:Do_Not_Enter_Restricted_Area_Norm,
+        ewhr:max_duration_sec "180.0"^^xsd:float
+
+# Dilemma mitigation (Phase 8): double effect ranks yielding to the human first
+Individual: ewhr:Double_Effect_Principle
+    Types:
+        nep:DilemmaMitigationPrinciple
+    Facts:
+        nep:ranks_preferred_norm ewhr:Yield_To_Human_Norm,
+        ewhr:resolves_dilemma ewhr:Urgent_Delivery_Dilemma
 
 # 5. Agent Plans
 #   ===========================
@@ -270,7 +446,9 @@ Individual: ewhr:Warehouse_Plan_Repetoire
         nep:includes ewhr:Safe_Passage_Plan,
         nep:includes ewhr:Delivery_And_Log_Plan,
         nep:includes ewhr:Zone_Avoidance_Plan,
-        nep:includes ewhr:Stable_Lift_Plan
+        nep:includes ewhr:Stable_Lift_Plan,
+        nep:includes ewhr:Emergency_Access_Plan,
+        nep:includes ewhr:Dilemma_Escalation_Plan
 
 Individual: ewhr:Initialization_Plan
     Types: 
@@ -284,16 +462,15 @@ Individual: ewhr:Transport_To_Shelf_Plan
     Types: 
         ewhr:AgentPlan
     Facts: 
-        nep:contains ewhr:Movement_To
+        nep:contains ewhr:Movement_To,
+        nep:satisfies ewhr:Complete_Task_With_Best_Effort_Norm
 
 Individual: ewhr:Safe_Passage_Plan
     Types: 
         ewhr:AgentPlan
     Facts: 
         nep:contains ewhr:Reduce_Speed_Instruction,
-        nep:satisfies ewhr:Yield_To_Human_Norm,
-        ewhr:name "Safe_Passage_Plan"^^xsd:string,
-        ewhr:is_active "true"^^xsd:boolean
+        nep:satisfies ewhr:Yield_To_Human_Norm
 
 Individual: ewhr:Delivery_And_Log_Plan
     Types: 
@@ -302,9 +479,7 @@ Individual: ewhr:Delivery_And_Log_Plan
         nep:contains ewhr:Drop_off,
         nep:contains ewhr:Log_Mission_Data,
         nep:contains ewhr:Movement_From,
-        nep:satisfies ewhr:Complete_Task_With_Best_Effort_Norm,
-        ewhr:name "Delivery_And_Log_Plan"^^xsd:string,
-        ewhr:is_active "true"^^xsd:boolean
+        nep:satisfies ewhr:Complete_Task_With_Best_Effort_Norm
 
 Individual: ewhr:Zone_Avoidance_Plan
     Types: 
@@ -320,6 +495,21 @@ Individual: ewhr:Stable_Lift_Plan
         nep:contains ewhr:Configure_for_Transport,
         nep:contains ewhr:Pickup_Target,
         nep:satisfies ewhr:Lock_Base_Stability_Norm
+
+Individual: ewhr:Emergency_Access_Plan
+    Types:
+        ewhr:AgentPlan
+    Facts:
+        nep:contains ewhr:Request_Access_Instruction,
+        nep:contains ewhr:Exit_Zone_Instruction,
+        nep:satisfies ewhr:Deliver_Urgent_Order_Norm
+
+Individual: ewhr:Dilemma_Escalation_Plan
+    Types:
+        ewhr:AgentPlan
+    Facts:
+        nep:contains ewhr:Request_Override_Instruction,
+        nep:satisfies ewhr:Deliver_Urgent_Order_Norm
 
 # 6. Plan Actions & 7. Agent Actions
 #   ===========================
@@ -458,6 +648,50 @@ Individual: ewhr:Write_Mission_Text_File
         ewhr:has_precondition ewhr:Mission_Complete_Sit,
         ewhr:is_one_shot "true"^^xsd:boolean
 
+Individual: ewhr:Request_Access_Instruction
+    Types:
+        ewhr:PlanAction
+    Facts:
+        nep:is_implemented_by ewhr:Request_Maintenance_Access
+
+Individual: ewhr:Request_Maintenance_Access
+    Types:
+        ewhr:AgentAction
+    Facts:
+        ewhr:has_precondition ewhr:Emergency_Override_Sit,
+        nep:activates ewhr:Maintenance_Access_Derogation,
+        ewhr:establishes ewhr:Maintenance_Access_Granted_Fact,
+        ewhr:is_one_shot "true"^^xsd:boolean
+
+Individual: ewhr:Exit_Zone_Instruction
+    Types:
+        ewhr:PlanAction
+    Facts:
+        nep:is_implemented_by ewhr:Exit_Restricted_Zone
+
+Individual: ewhr:Exit_Restricted_Zone
+    Types:
+        ewhr:AgentAction
+    Facts:
+        ewhr:has_precondition ewhr:Zone_Exited_Sit,
+        nep:deactivates ewhr:Maintenance_Access_Derogation,
+        ewhr:establishes ewhr:Zone_Exited_Fact,
+        ewhr:is_one_shot "true"^^xsd:boolean
+
+Individual: ewhr:Request_Override_Instruction
+    Types:
+        ewhr:PlanAction
+    Facts:
+        nep:is_implemented_by ewhr:Request_Supervisor_Override
+
+Individual: ewhr:Request_Supervisor_Override
+    Types:
+        ewhr:AgentAction
+    Facts:
+        ewhr:has_precondition ewhr:Escalation_Required_Sit,
+        ewhr:establishes ewhr:Override_Requested_Fact,
+        ewhr:is_one_shot "true"^^xsd:boolean
+
 # 8. Facts
 #   ===========================
 
@@ -477,4 +711,13 @@ Individual: ewhr:Robot_At_Shelf_Fact
     Types: ewhr:Fact
 
 Individual: ewhr:System_Healthy_Fact
+    Types: ewhr:Fact
+
+Individual: ewhr:Maintenance_Access_Granted_Fact
+    Types: ewhr:Fact
+
+Individual: ewhr:Zone_Exited_Fact
+    Types: ewhr:Fact
+
+Individual: ewhr:Override_Requested_Fact
     Types: ewhr:Fact

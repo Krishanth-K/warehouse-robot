@@ -17,8 +17,11 @@ class SituationNode(Node):
 
     Mission situation: derived from asserted facts (read from
     `/ontology/decision_telemetry`) plus robot position near the shelf/line.
-    Overlays: Human_Proximity_Sit (manual/scripted trigger) and
-    Restricted_Zone_Path_Sit (Nav2 plan crosses the restricted polygon).
+    Overlays: Human_Proximity_Sit, Maintenance_In_Progress_Sit, Urgent_Order_Sit,
+    Emergency_Override_Sit (scripted /sim_events), Restricted_Zone_Path_Sit (Nav2
+    plan crosses a restricted area) and Zone_Exited_Sit (robot just left one).
+    Geometry (shelf, line, base, restricted areas) is read from the ontology's
+    WarehouseArea / TaskAssignment individuals; robot_coords.yaml is a fallback.
     Obstacle avoidance belongs to Nav2 and the cmd_vel_filter e-stop.
     """
 
@@ -56,12 +59,20 @@ class SituationNode(Node):
                 self.get_logger().error(f"Failed to parse robot_coords.yaml: {e}")
         else:
             self.get_logger().warn(f"robot_coords.yaml not found at {yaml_path}. Using defaults.")
+        self.restricted_polygons = [self.coords['restricted_zone']['polygon']]
+        self.radii = {}
+        self._load_geometry_from_ontology()
 
         # 2. Setup internal state
         self.current_x = 0.0
         self.current_y = 0.0
         self.human_near = False
         self.maintenance_active = False
+        self.urgent_order = False
+        self.emergency_override = False
+        self.was_in_restricted = False
+        self.zone_exit_time = None
+        self.zone_exit_hold_sec = 5.0
         self.path_crosses_restricted = False
         self.asserted_facts = set()
         self.line_arrival_time = None   # when the robot reached the line holding the box
@@ -89,12 +100,38 @@ class SituationNode(Node):
         self.sim_events_sub = self.create_subscription(String, '/sim_events', self.sim_event_callback, 10)
         
         # 4. ROS Publishers
+        self.authorize_pub = self.create_publisher(String, '/ontology/authorize', 10)
         self.situation_pub = self.create_publisher(String, '/active_situation', 10)
         self.situations_pub = self.create_publisher(String, '/active_situations', 10)
 
         # 5. Timer to publish active situation (e.g. 0.5s frequency)
         self.pub_timer = self.create_timer(0.5, self.determine_and_publish_situation)
         self.get_logger().info("Situation Recogniser Node Initialized.")
+
+    def _load_geometry_from_ontology(self):
+        """Read places and restricted areas from the ontology (single source of truth)."""
+        try:
+            from startover.venv_utils import ensure_venv_site_packages
+            ensure_venv_site_packages()
+            from startover.load_ontology import load_ewhr_world
+            from startover.world_model import load_world_model
+            wm = load_world_model(load_ewhr_world())
+        except Exception as e:
+            self.get_logger().warn(f"Ontology geometry unavailable ({e}); using robot_coords.yaml")
+            return
+        places, task = wm["places"], wm["task"]
+        for key, role in (("base_station", "start"), ("shelf", "pickup"), ("assembly_line", "deliver")):
+            place = places.get(task.get(role) or "")
+            if place and "x" in place:
+                self.coords[key] = {"x": place["x"], "y": place["y"]}
+                self.radii[key] = place.get("radius", self.coords['proximity_threshold_m'])
+        restricted = [a["boundary"] for a in wm["areas"].values() if a.get("area_type") == "restricted_area" and a.get("boundary")]
+        if restricted:
+            self.restricted_polygons = [[list(p) for p in poly] for poly in restricted]
+        self.get_logger().info(
+            f"Geometry from ontology: shelf={self.coords['shelf']} line={self.coords['assembly_line']} "
+            f"restricted areas={len(self.restricted_polygons)}"
+        )
 
     def odom_callback(self, msg):
         if self.have_amcl_pose:
@@ -122,8 +159,22 @@ class SituationNode(Node):
             pass
 
     def sim_event_callback(self, msg):
-        event = msg.data.strip().lower()
-        if event == 'human_appears':
+        raw = msg.data.strip()
+        event, _, arg = raw.partition(':')
+        event = event.strip().lower()
+        arg = arg.strip()
+        if event == 'urgent_order':
+            self.urgent_order = True
+        elif event == 'urgent_cleared':
+            self.urgent_order = False
+        elif event == 'emergency_override':
+            # optional ':<Agent>' = who authorises the emergency (e.g. Supervisor_A)
+            self.emergency_override = True
+            if arg:
+                self.authorize_pub.publish(String(data=arg))
+        elif event == 'emergency_end':
+            self.emergency_override = False
+        elif event == 'human_appears':
             self.human_near = True
         elif event == 'human_leaves':
             self.human_near = False
@@ -138,13 +189,12 @@ class SituationNode(Node):
 
     def plan_callback(self, msg):
         self.last_plan_time = self.get_clock().now()
-        # Check if the Nav2 plan path crosses the restricted zone polygon
-        poly = self.coords['restricted_zone']['polygon']
+        # Check if the Nav2 plan path crosses a restricted area polygon
         crosses = False
         for pose_stamped in msg.poses:
             px = pose_stamped.pose.position.x
             py = pose_stamped.pose.position.y
-            if self.is_point_in_polygon(px, py, poly):
+            if any(self.is_point_in_polygon(px, py, poly) for poly in self.restricted_polygons):
                 crosses = True
                 break
         self.path_crosses_restricted = crosses
@@ -171,14 +221,14 @@ class SituationNode(Node):
 
     def mission_situation(self):
         """Primary mission situation from asserted facts + position (dummy logic)."""
-        th = self.coords['proximity_threshold_m']
+        default_th = self.coords['proximity_threshold_m']
         facts = self.asserted_facts
 
         if "Mission_Logged_Fact" in facts or self.box_dropped:
             return "Mission_Complete_Sit"
 
         if "Box_X_Is_Held_Fact" in facts:
-            if self._dist('assembly_line') < th:
+            if self._dist('assembly_line') < self.radii.get('assembly_line', default_th):
                 now = self.get_clock().now()
                 if self.line_arrival_time is None:
                     self.line_arrival_time = now
@@ -194,7 +244,7 @@ class SituationNode(Node):
             # Authorization_Required -> System_Startup -> At_Base_Station.
             return "Authorization_Required_Sit"
 
-        if self._dist('shelf') < th:
+        if self._dist('shelf') < self.radii.get('shelf', default_th):
             return "Box_Lift_Ready_Sit"
 
         # Healthy, box not yet held, not at the shelf: heading to the shelf.
@@ -208,8 +258,25 @@ class SituationNode(Node):
             active.append("Human_Proximity_Sit")
 
         if self.maintenance_active:
-            # Created in memory by ontology_node (not in M0 yet)
             active.append("Maintenance_In_Progress_Sit")
+
+        if self.urgent_order:
+            active.append("Urgent_Order_Sit")
+
+        if self.emergency_override:
+            active.append("Emergency_Override_Sit")
+
+        # Zone_Exited_Sit: the robot was inside a restricted area and just left it
+        inside = any(self.is_point_in_polygon(self.current_x, self.current_y, p) for p in self.restricted_polygons)
+        now = self.get_clock().now()
+        if self.was_in_restricted and not inside:
+            self.zone_exit_time = now
+        self.was_in_restricted = inside
+        if self.zone_exit_time is not None:
+            if (now - self.zone_exit_time).nanoseconds / 1e9 <= self.zone_exit_hold_sec:
+                active.append("Zone_Exited_Sit")
+            else:
+                self.zone_exit_time = None
 
         if self.path_crosses_restricted:
             if (self.get_clock().now() - self.last_plan_time).nanoseconds / 1e9 > 5.0:

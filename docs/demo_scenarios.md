@@ -1,4 +1,25 @@
-# Demo scenarios (brainstorm)
+# Demo scenarios
+
+> **Implemented 2026-12-10 (ROADMAP Phase 11).** World: `worlds/two_aisle.world`
+> (base (0,0), shelf (6.2,0.6), line (-0.6,-1.6); Aisle B = `Maintenance_1` is the
+> shorter route for *both* legs: 9.2 m vs 10.4 m to the shelf, 9.0 m vs 12.6 m to
+> the line). Run one headless with
+> `make scenario SCENARIO=<name>` (files in `scenarios/*.events`), or drive it live
+> from the dashboard's *Demo Controls*. What each term does at runtime:
+> [ontology_usage.md](ontology_usage.md).
+>
+> | Scenario | File | Test |
+> |---|---|---|
+> | S0 plain mission | (no events) `bash scripts/sim_check.sh 240 1` | `test_multi_hop_startup_chaining`, `test_mission_norm_is_fulfilled_by_its_fact` |
+> | S1 Prohibition + keepout | `s1_prohibition` | `test_prohibition_is_contextual_keepout_and_veto`, `test_prohibition_violation_detected_from_pose` |
+> | S2 emergency Derogation | `s2_emergency_derogation` | `test_emergency_derogation_needs_supervisor_and_ends_on_exit` |
+> | S3 dilemma | `s3_dilemma` | `test_dilemma_recognised_mitigated_and_escalated` |
+> | S4 Obligation fulfilled/violated | part of S3 (`human_appears/leaves`) | `test_norm_lifecycle_follows_is_involved_in`, `test_norm_lifecycle.py` |
+> | S5 unauthorised | `s5_unauthorised` | same S2 test (worker is refused) |
+> | S6 explanation | `/ontology/ask` lines in S2/S3, UI "Ask why?" | `test_explanations_and_ask_why` |
+>
+> The text below is the original brainstorm, kept for the reasoning.
+
 
 Goal: show at least three major NEP classes on the real Burger in a mock
 warehouse: **Deontic Norms** (Obligation / Prohibition / Permission),

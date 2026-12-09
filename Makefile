@@ -1,11 +1,15 @@
 PKG_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 WORKSPACE_DIR ?= $(if $(wildcard $(PKG_DIR)/../../install/setup.bash),$(abspath $(PKG_DIR)/../..),$(if $(wildcard $(PKG_DIR)/../../src/startover),$(abspath $(PKG_DIR)/../..),.))
-WORLD ?= warehouse.world
+WORLD ?= two_aisle.world
 SKIP_TESTS ?= 0
+SITE_MAP ?= site_map
+ROBOT_HOST ?=
+SCENARIO ?= s2_emergency_derogation
+SCENARIO_SEC ?= 260
 HEADLESS ?= 0
 HEADLESS_ARG := $(if $(filter 1 true,$(HEADLESS)),headless:=true,headless:=false)
 
-.PHONY: all build ontology test monitor ui ontology-ui sim rviz slam nav clean-sim map-save teleop
+.PHONY: all build ontology test monitor ui ontology-ui sim rviz slam nav clean-sim map-save teleop scenario real-bringup real-slam real-map-save real-mask real-nav real-demo
 
 all: build clean-sim
 	@echo "Launching simulation and RViz with $(WORLD)..."
@@ -72,3 +76,32 @@ monitor:
 ui:
 	@echo "Opening read-only dashboard at http://localhost:8080..."
 	@xdg-open http://localhost:8080 2>/dev/null || echo "Open http://localhost:8080 in your browser."
+
+# ── Demo scenarios (ROADMAP Phase 11): headless sim + Nav2 + timed events ──
+scenario:
+	SUMMARY_LINES=80 bash $(PKG_DIR)/scripts/sim_check.sh $(SCENARIO_SEC) 1 $(PKG_DIR)/scenarios/$(SCENARIO).events
+
+# ── Real TurtleBot3 Burger (ROADMAP Phases 10/14, see docs/real_robot_runbook.md) ──
+real-bringup:
+	@if [ -n "$(ROBOT_HOST)" ]; then \
+		ssh -t $(ROBOT_HOST) "bash -lc 'export TURTLEBOT3_MODEL=burger; ros2 launch turtlebot3_bringup robot.launch.py'"; \
+	else \
+		echo "On the robot (Raspberry Pi) run:  export TURTLEBOT3_MODEL=burger && ros2 launch turtlebot3_bringup robot.launch.py"; \
+		echo "(or: make real-bringup ROBOT_HOST=ubuntu@<robot-ip>)"; \
+	fi
+
+real-slam:
+	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && ros2 launch startover slam.launch.py use_sim_time:=false"
+
+real-map-save:
+	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && ros2 run nav2_map_server map_saver_cli -f $(PKG_DIR)/maps/$(SITE_MAP) --ros-args -p use_sim_time:=false"
+
+# usage: make real-mask POLY="x1,y1 x2,y2 x3,y3 x4,y4"
+real-mask:
+	python3 $(PKG_DIR)/scripts/make_keepout_mask.py $(PKG_DIR)/maps/$(SITE_MAP).yaml "$(POLY)" --out $(PKG_DIR)/maps/$(SITE_MAP)_keepout
+
+real-nav:
+	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && ros2 launch startover navigation.launch.py use_sim_time:=false map:=$(PKG_DIR)/maps/$(SITE_MAP).yaml keepout_mask:=$(PKG_DIR)/maps/$(SITE_MAP)_keepout.yaml"
+
+real-demo:
+	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && ros2 launch startover real_robot.launch.py"

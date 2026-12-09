@@ -37,51 +37,59 @@ def ewhr_world():
     return load_ewhr_world()
 
 
-def test_at_base_station_normless_plan_authorized_and_debug_logged(ewhr_world, capsys):
-    """At_Base_Station_Sit has no Norm on Transport_To_Shelf_Plan; must stay authorized and log debug."""
+def test_at_base_station_plan_is_gated_by_the_mission_norm(ewhr_world):
+    """Transport_To_Shelf_Plan now satisfies Complete_Task_With_Best_Effort_Norm (Phase 4):
+    the gate follows that norm's runtime state."""
     sit = ewhr_world.search_one(iri="*At_Base_Station_Sit")
     assert sit is not None
+    try:
+        set_norm_state(ewhr_world, "Complete_Task_With_Best_Effort_Norm", "not_applicable")
+        chains = resolve_chains_sparql(ewhr_world, sit, debug_fn=None)
+        assert len(chains) == 1
+        chain = chains[0]
+        assert chain.action.name == "Drive_To_Shelf_Coordinates"
+        assert chain.plan_action.name == "Movement_To"
+        assert chain.plan.name == "Transport_To_Shelf_Plan"
+        assert [n.name for n in chain.norms] == ["Complete_Task_With_Best_Effort_Norm"]
+        assert chain.norm_ok is False
 
-    chains = resolve_chains_sparql(ewhr_world, sit)
-    assert len(chains) == 1
-    chain = chains[0]
-    assert chain.action.name == "Drive_To_Shelf_Coordinates"
-    assert chain.plan_action.name == "Movement_To"
-    assert chain.plan.name == "Transport_To_Shelf_Plan"
-    assert chain.norms == []
-    assert chain.norm_ok is True
-
-    captured = capsys.readouterr().out
-    assert "[SPARQL-DEBUG]" in captured
-    assert "At_Base_Station_Sit" in captured
-    assert "missing nep:satisfies Norm" in captured
+        set_norm_state(ewhr_world, "Complete_Task_With_Best_Effort_Norm", "activated")
+        assert resolve_chains_sparql(ewhr_world, sit, debug_fn=None)[0].norm_ok is True
+    finally:
+        set_norm_state(ewhr_world, "Complete_Task_With_Best_Effort_Norm", "not_applicable")
 
 
 def test_box_lift_ready_resolves_two_actions(ewhr_world):
     """Box_Lift_Ready_Sit triggers both Engage_Wheel_Brakes and Close_Gripper_Motor."""
     sit = ewhr_world.search_one(iri="*Box_Lift_Ready_Sit")
     assert sit is not None
-
-    chains = resolve_chains_sparql(ewhr_world, sit, debug_fn=None)
-    action_names = sorted(c.action.name for c in chains)
-    assert action_names == ["Close_Gripper_Motor", "Engage_Wheel_Brakes"]
-    assert all(c.norm_ok and c.plan.name == "Stable_Lift_Plan" for c in chains)
+    try:
+        set_norm_state(ewhr_world, "Lock_Base_Stability_Norm", "activated")
+        chains = resolve_chains_sparql(ewhr_world, sit, debug_fn=None)
+        action_names = sorted(c.action.name for c in chains)
+        assert action_names == ["Close_Gripper_Motor", "Engage_Wheel_Brakes"]
+        assert all(c.norm_ok and c.plan.name == "Stable_Lift_Plan" for c in chains)
+    finally:
+        set_norm_state(ewhr_world, "Lock_Base_Stability_Norm", "not_applicable")
 
 
 def test_human_proximity_resolves_yield_norm(ewhr_world, capsys):
     """Human_Proximity_Sit resolves cleanly with no missing-hop debug line."""
     sit = ewhr_world.search_one(iri="*Human_Proximity_Sit")
     assert sit is not None
-
-    chains = resolve_chains_sparql(ewhr_world, sit)
-    assert len(chains) == 1
-    c = chains[0]
-    assert c.action.name == "Set_Motor_Velocity_0.5"
-    assert c.plan_action.name == "Reduce_Speed_Instruction"
-    assert c.plan.name == "Safe_Passage_Plan"
-    assert [n.name for n in c.norms] == ["Yield_To_Human_Norm"]
-    assert c.norm_ok is True
-    assert capsys.readouterr().out == ""
+    try:
+        set_norm_state(ewhr_world, "Yield_To_Human_Norm", "activated")
+        chains = resolve_chains_sparql(ewhr_world, sit)
+        assert len(chains) == 1
+        c = chains[0]
+        assert c.action.name == "Set_Motor_Velocity_0.5"
+        assert c.plan_action.name == "Reduce_Speed_Instruction"
+        assert c.plan.name == "Safe_Passage_Plan"
+        assert [n.name for n in c.norms] == ["Yield_To_Human_Norm"]
+        assert c.norm_ok is True
+        assert capsys.readouterr().out == ""
+    finally:
+        set_norm_state(ewhr_world, "Yield_To_Human_Norm", "not_applicable")
 
 
 # ---------------------------------------------------------------------------
@@ -216,9 +224,9 @@ def test_edge_inactive_and_multi_norm_plans():
 
 def test_get_and_set_norm_states_sparql(ewhr_world):
     """get_norm_states_sparql reflects runtime set_norm_state mutations immediately."""
+    assert set_norm_state(ewhr_world, "Yield_To_Human_Norm", "activated") is True
     initial = get_norm_states_sparql(ewhr_world)
     assert initial["Yield_To_Human_Norm"] == "activated"
-    assert initial["Do_Not_Enter_Restricted_Area_Norm"] == "activated"
 
     sit = ewhr_world.search_one(iri="*#Human_Proximity_Sit")
     assert sit is not None
@@ -235,8 +243,8 @@ def test_get_and_set_norm_states_sparql(ewhr_world):
         assert set_norm_state(ewhr_world, "NonExistent_Norm", "suspended") is False
         assert set_norm_state(ewhr_world, "Yield_To_Human_Norm", "bogus_state") is False
     finally:
-        assert set_norm_state(ewhr_world, "Yield_To_Human_Norm", "activated") is True
-        assert get_norm_states_sparql(ewhr_world)["Yield_To_Human_Norm"] == "activated"
+        assert set_norm_state(ewhr_world, "Yield_To_Human_Norm", "not_applicable") is True
+        assert get_norm_states_sparql(ewhr_world)["Yield_To_Human_Norm"] == "not_applicable"
 
 
 def test_resolve_action_derogations_and_in_memory_record(ewhr_world):
