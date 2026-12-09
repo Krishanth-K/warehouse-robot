@@ -74,7 +74,7 @@ def build_dashboard(state: dict, connected: bool = True, uri: str = "ws://localh
     robot_tbl.add_column(style="dim")
     robot_tbl.add_column(style="bold")
     robot_tbl.add_row("x, y", f"{odom.get('x', 0.0):.2f}, {odom.get('y', 0.0):.2f}")
-    robot_tbl.add_row("speed", f"{odom.get('linear_speed', 0.0):.2f} m/s (limit {state.get('speed_limit', 1.5):.2f})")
+    robot_tbl.add_row("speed", f"{odom.get('linear_speed', 0.0):.2f} m/s (limit {state.get('speed_limit', 0.22):.2f})")
     robot_tbl.add_row("cmd_vel", f"{cmd.get('linear_x', 0.0):.2f} / {cmd.get('angular_z', 0.0):.2f}")
     robot_tbl.add_row("veto", Text.from_markup(veto_markup))
     robot_tbl.add_row("nav", Text.from_markup(nav_markup))
@@ -143,6 +143,18 @@ def build_dashboard(state: dict, connected: bool = True, uri: str = "ws://localh
     if transitions:
         timer_str = ", ".join(f"{s}: {float(v):.1f}s" for s, v in transitions.items())
         info_lines.append(f"[cyan]Timers:[/] {timer_str}")
+    for d in telemetry.get("dilemmas") or []:
+        status = "ESCALATED" if d.get("escalated") else f"{d.get('elapsed_sec')}s/{d.get('timeout_sec')}s"
+        info_lines.append(
+            f"[red]Dilemma {d['dilemma']}:[/] {' vs '.join(d.get('caused_by', []))} → "
+            f"{d.get('principle')} prefers {', '.join(d.get('preferred', []))} ({status})"
+        )
+    for d in telemetry.get("active_derogations") or []:
+        who = f" by {d['authorized_by']}" if d.get("authorized_by") else ""
+        info_lines.append(f"[yellow]Derogation {d.get('derogation', '')}[/] suspends {d.get('norm')}{who}")
+    enf = telemetry.get("enforcement") or {}
+    if enf.get("keepout") is not None:
+        info_lines.append(f"[cyan]Keepout zone:[/] {'ON' if enf['keepout'] else 'off'}")
     if esc.get("from") and esc.get("to"):
         why = (
             f"timeout {esc.get('elapsed_sec')}s/{esc.get('timeout_sec')}s"
@@ -157,7 +169,8 @@ def build_dashboard(state: dict, connected: bool = True, uri: str = "ws://localh
 
     # Footer: narrative
     narrative = telemetry.get("narrative") or "Waiting for ontology_node telemetry..."
-    footer_text = Text.from_markup(f"[bold]Narrative:[/] {narrative}")
+    why = telemetry.get("latest_explanation")
+    footer_text = Text(f"Narrative: {narrative}" + (f"\nWhy: {why}" if why else ""))
     root["footer"].update(Panel(footer_text, title="Narrative", border_style="white"))
 
     return root

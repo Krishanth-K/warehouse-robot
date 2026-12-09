@@ -1,0 +1,4 @@
+# S1 Prohibition + keepout: maintenance makes Do_Not_Enter_Restricted_Area_Norm
+# applicable; the ontology switches the Nav2 keepout filter on, so both mission
+# legs avoid Aisle B (Maintenance_1) although it is the shorter route.
+5 maintenance_start

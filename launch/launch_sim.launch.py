@@ -28,7 +28,7 @@ def generate_launch_description():
     # Declare world launch argument
     declare_world_cmd = DeclareLaunchArgument(
         'world',
-        default_value=os.path.join(pkg_share, 'worlds', 'warehouse.world'),
+        default_value=os.path.join(pkg_share, 'worlds', 'two_aisle.world'),
         description='Full path to world model file to load'
     )
 

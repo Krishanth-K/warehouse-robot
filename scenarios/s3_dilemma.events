@@ -1,0 +1,8 @@
+# S3 Ethical dilemma: an urgent order (Deliver_Urgent_Order_Norm) while a human is
+# close (Yield_To_Human_Norm). The ontology recognises Urgent_Delivery_Dilemma,
+# Double_Effect_Principle prefers yielding (speed cap stays), and after
+# ewhr:timeout_sec it escalates to Escalation_Required_Sit -> supervisor request.
+40 urgent_order
+45 human_appears
+75 /ontology/ask why?
+80 human_leaves

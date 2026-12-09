@@ -1,0 +1,9 @@
+# S2 Emergency derogation (headline): maintenance is on (keepout), an urgent order
+# arrives and a supervisor authorises emergency access. Request_Maintenance_Access
+# activates Maintenance_Access_Derogation (Do_Not_Enter suspended, keepout off) so
+# the robot takes the short Aisle B; on leaving it Exit_Restricted_Zone
+# nep:deactivates the derogation and the keepout returns for the second leg.
+3 maintenance_start
+3 urgent_order
+12 emergency_override:Supervisor_A
+120 /ontology/ask why?

@@ -1,0 +1,6 @@
+# S5 Unauthorised emergency: a worker without Supervisor_Role tries to open the
+# zone. Request_Maintenance_Access is blocked (AgentRole check) and the robot
+# asks for authorisation; the keepout stays on.
+3 maintenance_start
+3 urgent_order
+12 emergency_override:Human_Worker_A
