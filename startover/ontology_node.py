@@ -68,7 +68,13 @@ class OntologyNode(Node):
                 self.get_logger().error(f"Failed to parse robot_coords.yaml: {e}")
 
         # 3. State tracking
-        self.active_situation_name = ""
+        self.active_situation_name = ""  # primary (mission) situation from /active_situation
+        # All situations currently holding, from /active_situations (JSON list).
+        # Once a list message has been received it is authoritative; before that
+        # the node falls back to the single primary situation.
+        self.active_situation_names: list = []
+        self._situations_list_mode = False
+        self._resolved_sit_names: set = set()
         self.asserted_facts = set()
         self.pending_facts = set()
         self.is_navigating = False
@@ -110,6 +116,9 @@ class OntologyNode(Node):
         # 5. ROS Interfaces
         self.situation_sub = self.create_subscription(
             String, '/active_situation', self.situation_callback, 10
+        )
+        self.situations_sub = self.create_subscription(
+            String, '/active_situations', self.situations_callback, 10
         )
         self.norm_state_sub = self.create_subscription(
             String, '/set_norm_state', self.set_norm_state_callback, 10
@@ -233,6 +242,28 @@ class OntologyNode(Node):
                 self._situation_entry_times[name] = time.time()
         self.active_situation_name = name
 
+    def situations_callback(self, msg):
+        """Handle the full list of currently-holding situations (JSON array of names)."""
+        try:
+            names = json.loads(msg.data)
+            if not isinstance(names, list):
+                raise ValueError("expected a JSON array")
+            names = [str(n).strip() for n in names if str(n).strip()]
+        except (ValueError, TypeError) as e:
+            self.get_logger().warn(f"[ONTO] Invalid /active_situations payload '{msg.data}': {e}")
+            return
+        self._situations_list_mode = True
+        self.active_situation_names = names
+        for name in names:
+            if name not in self._situation_entry_times:
+                self._situation_entry_times[name] = time.time()
+
+    def _raw_situation_names(self) -> list:
+        """Situation names as recognised (before `nep:succeeds` transitions)."""
+        if self._situations_list_mode:
+            return list(self.active_situation_names)
+        return [self.active_situation_name] if self.active_situation_name else []
+
     def publish_telemetry(self, stage=1, situation=None, active_actions=None, plan_action=None, plan=None, norm=None, norm_ok=True, dispatched_action=None, narrative=""):
         try:
             timestamp = self.get_clock().now().to_msg().sec + (self.get_clock().now().to_msg().nanosec / 1e9)
@@ -252,6 +283,7 @@ class OntologyNode(Node):
             telemetry = {
                 "timestamp": timestamp,
                 "active_situation": sit_name,
+                "active_situations": sorted(self._resolved_sit_names),
                 "stage": stage,
                 "traversal_chain": {
                     "situation": sit_name,
@@ -321,28 +353,30 @@ class OntologyNode(Node):
         """
         # ── Stage 1: Resolve active Situation from sensor data ─────────────
         self._check_derogation_reinstatement()
-        active_sit = self._resolve_situation()
+        active_sits = self._resolve_situations()
+        active_sit = active_sits[0] if active_sits else None  # primary (mission) situation
         self._last_resolved_sit = active_sit
         self._sync_contextual_norms()
         try:
-            if not active_sit:
+            if not active_sits:
                 self.publish_telemetry(stage=1, narrative="No active situation asserted from sensor world.")
                 return
 
-            # ── Stage 2–5: Resolve chains via SPARQL ──────────────────────────
-            chains = resolve_chains_sparql(
-                self.world, active_sit, debug_fn=self.get_logger().info
-            )
-            if not chains:
-                self.publish_telemetry(stage=2, situation=active_sit, narrative=f"Situation {active_sit.name} resolved, but triggers no AgentActions.")
-                return
-            active_actions = [c.action for c in chains]
-            for chain in chains:
-                self._evaluate_and_dispatch(
-                    active_sit, active_actions, chain.action,
-                    plan_action=chain.plan_action, plan=chain.plan,
-                    norms=chain.norms, norm_ok=chain.norm_ok,
+            # ── Stage 2–5: Resolve chains via SPARQL, once per active situation ─
+            for sit in active_sits:
+                chains = resolve_chains_sparql(
+                    self.world, sit, debug_fn=self.get_logger().info
                 )
+                if not chains:
+                    self.publish_telemetry(stage=2, situation=sit, narrative=f"Situation {sit.name} resolved, but triggers no AgentActions.")
+                    continue
+                active_actions = [c.action for c in chains]
+                for chain in chains:
+                    self._evaluate_and_dispatch(
+                        sit, active_actions, chain.action,
+                        plan_action=chain.plan_action, plan=chain.plan,
+                        norms=chain.norms, norm_ok=chain.norm_ok,
+                    )
         finally:
             # Job 2 — Standing inbound reactive enforcement runs every cycle
             # regardless of whether any new action was dispatched.
@@ -417,57 +451,61 @@ class OntologyNode(Node):
     # Each method corresponds to one hop in the bottom-up ABox traversal.
     # ═══════════════════════════════════════════════════════════════════════
 
-    def _resolve_situation(self):
+    def _resolve_situations(self):
         """
-        Stage 1 — Resolve the currently active Situation individual from the OWL graph.
+        Stage 1 — Resolve every currently active Situation individual from the OWL graph.
 
-        The active situation name is written to `self.active_situation_name` by the
-        ROS subscriber callback `situation_callback`, which listens on the
-        `/active_situation` topic published by `situation_node.py`.
+        Situation names are written by `situation_callback` (`/active_situation`,
+        the primary/mission situation) and `situations_callback`
+        (`/active_situations`, the full list) from `situation_node.py`.
 
-        This method looks up the corresponding OWL individual in the live in-memory
-        graph using an IRI suffix match, then:
-          - Applies OWL-driven situation transitions (`nep:succeeds` + `requires_fact`/`timeout_sec`).
-          - Updates `PR2_001.recognizes` to point at the active Situation individual,
-            keeping the live ABox consistent with sensor reality.
+        For each name this looks up the OWL individual by IRI suffix, then
+        follows OWL-driven `nep:succeeds` transitions (fact-driven only; the
+        timeout branch is disabled). Each active situation follows its own
+        `succeeds` chain independently. `PR2_001.recognizes` is set to all
+        resolved situations.
 
-        Speed limits are enforced reactively by `_enforce_active_norms()` from
-        live OWL norm states rather than situation flags.
+        Speed limits and the veto are enforced reactively by
+        `_enforce_active_norms()` from live OWL norm states.
 
         Returns:
-            The matching OWL Situation individual, or None if:
-            - No situation has been asserted yet (empty string).
-            - The IRI is not found in the loaded ontology.
+            List of resolved Situation individuals (primary first, de-duplicated).
+            Empty if nothing is asserted or no name exists in the ontology.
         """
-        sit_name = self.active_situation_name
+        resolved = []
+        seen = set()
+        for sit_name in self._raw_situation_names():
+            sits = self.world.search(iri=f"*{sit_name}")
+            if not sits:
+                self.get_logger().warn(f"Situation {sit_name} not found in ontology.")
+                continue
 
-        sits = self.world.search(iri=f"*{sit_name}")
-        if not sits:
-            self.get_logger().warn(f"Situation {sit_name} not found in ontology.")
-            return None
+            active_sit = sits[0]
 
-        active_sit = sits[0]
+            # Follow chained nep:succeeds transitions (e.g. Authorization_Required_Sit
+            # -> System_Startup_Sit -> At_Base_Station_Sit) until a steady state is reached.
+            visited = set()
+            while active_sit is not None and active_sit.name not in visited:
+                visited.add(active_sit.name)
+                next_sit = self._apply_situation_transitions(active_sit)
+                if next_sit is None or next_sit == active_sit or next_sit.name == active_sit.name:
+                    break
+                active_sit = next_sit
 
-        # ── OWL-driven transitions (fact-based + temporal) ────────────────
-        # Follow chained nep:succeeds transitions (e.g. Authorization_Required_Sit
-        # -> System_Startup_Sit -> At_Base_Station_Sit) until a steady state is reached.
-        visited = set()
-        while active_sit is not None and active_sit.name not in visited:
-            visited.add(active_sit.name)
-            next_sit = self._apply_situation_transitions(active_sit)
-            if next_sit is None or next_sit == active_sit or next_sit.name == active_sit.name:
-                break
-            active_sit = next_sit
+            if active_sit.name not in seen:
+                seen.add(active_sit.name)
+                resolved.append(active_sit)
 
-        if active_sit.name != "Restricted_Zone_Path_Sit":
+        self._resolved_sit_names = seen
+        if "Restricted_Zone_Path_Sit" not in seen:
             self.asserted_facts.discard("Clear_Path_Established_Fact")
 
-        self.robot.recognizes = [active_sit]
-        return active_sit
+        self.robot.recognizes = resolved
+        return resolved
 
     def _sync_contextual_norms(self):
         """Option A lifecycle: activate Yield_To_Human_Norm on Human_Proximity_Sit entry."""
-        in_human_prox = (self.active_situation_name == "Human_Proximity_Sit")
+        in_human_prox = "Human_Proximity_Sit" in self._raw_situation_names()
         if "Yield_To_Human_Norm" in self._active_derogations:
             self._human_prox_active = in_human_prox
             return
@@ -519,7 +557,7 @@ class OntologyNode(Node):
                 self._yield_manual_override = None
                 target_state = (
                     "activated"
-                    if self.active_situation_name == "Human_Proximity_Sit"
+                    if "Human_Proximity_Sit" in self._raw_situation_names()
                     else "not_applicable"
                 )
             else:
@@ -537,7 +575,7 @@ class OntologyNode(Node):
         - `Yield_To_Human_Norm == activated` → speed cap `0.5 m/s`
         - Otherwise → release speed cap (`1.5 m/s`)
         - `Do_Not_Enter_Restricted_Area_Norm == activated` and
-          `Restricted_Zone_Path_Sit` active → `/ontology_veto = True` (otherwise `False`)
+          `Restricted_Zone_Path_Sit` among the active situations → `/ontology_veto = True` (otherwise `False`)
         """
         norm_states = get_norm_states_sparql(self.world)
         yield_state = norm_states.get("Yield_To_Human_Norm", "").lower()
@@ -560,13 +598,8 @@ class OntologyNode(Node):
             self.speed_limit_pub.publish(msg)
 
         restricted_state = norm_states.get("Do_Not_Enter_Restricted_Area_Norm", "").lower()
-        sit_name = (
-            active_sit.name
-            if active_sit is not None and hasattr(active_sit, "name")
-            else self.active_situation_name
-        )
         restricted_active = "activated" in restricted_state
-        should_veto = restricted_active and (sit_name == "Restricted_Zone_Path_Sit")
+        should_veto = restricted_active and ("Restricted_Zone_Path_Sit" in self._resolved_sit_names)
 
         if should_veto != self._enforced_veto:
             self._set_veto(should_veto)
@@ -767,7 +800,7 @@ class OntologyNode(Node):
     def _cancel_nav_goal(self):
         """Cancel the active Nav2 goal, if any (never publishes velocities directly)."""
         if self.is_navigating and self.nav_goal_handle:
-            self.nav_client.cancel_goal_async(self.nav_goal_handle)
+            self.nav_goal_handle.cancel_goal_async()
 
     def dispatch_noop_arm(self):
         self.get_logger().warn("Dispatched: Arm action called but no arm present on TurtleBot Burger — no-op")

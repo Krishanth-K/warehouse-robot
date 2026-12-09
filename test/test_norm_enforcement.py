@@ -270,3 +270,65 @@ def test_drive_to_shelf_waits_for_nav2_and_dispatches_async(ontology_node):
     assert len(sent_goals) == 1
     assert "Robot_At_Shelf_Fact" in node.pending_facts
     assert "Robot_At_Shelf_Fact" not in node.asserted_facts
+
+
+def test_multiple_active_situations_are_all_resolved(ontology_node):
+    """/active_situations drives several situations at once: mission chain + overlays."""
+    import json
+    node, limits, vetos, _ = ontology_node
+
+    # Mission situation plus Human_Proximity overlay: Yield norm caps speed
+    node.situations_callback(String(data=json.dumps(["At_Base_Station_Sit", "Human_Proximity_Sit"])))
+    node.nav_client.server_is_ready = lambda: False
+    node.reason_cycle()
+    assert node._resolved_sit_names == {"At_Base_Station_Sit", "Human_Proximity_Sit"}
+    assert get_norm_states_sparql(node.world)["Yield_To_Human_Norm"] == "activated"
+    assert limits[-1] == 0.5
+    assert vetos[-1] is False
+
+    # Restricted_Zone_Path_Sit overlay raises the veto and dispatches its action
+    node.situations_callback(
+        String(data=json.dumps(["At_Base_Station_Sit", "Restricted_Zone_Path_Sit"]))
+    )
+    node.reason_cycle()
+    assert vetos[-1] is True
+    assert "Clear_Path_Established_Fact" in node.asserted_facts
+    assert get_norm_states_sparql(node.world)["Yield_To_Human_Norm"] == "not_applicable"
+
+    # Overlay gone -> veto released, fact cleared
+    node.situations_callback(String(data=json.dumps(["At_Base_Station_Sit"])))
+    node.reason_cycle()
+    assert vetos[-1] is False
+    assert "Clear_Path_Established_Fact" not in node.asserted_facts
+
+    # Each active situation follows its own succeeds chain
+    node.situations_callback(String(data=json.dumps(["Authorization_Required_Sit"])))
+    node.reason_cycle()
+    node.reason_cycle()
+    node.reason_cycle()
+    assert node._resolved_sit_names == {"At_Base_Station_Sit"}
+
+    # Invalid payload is ignored
+    node.situations_callback(String(data="not json"))
+    assert node.active_situation_names == ["Authorization_Required_Sit"]
+
+
+def test_brake_and_trajectory_dispatch_cancel_the_active_nav_goal(ontology_node):
+    """Cancelling goes through the goal handle (ActionClient has no cancel_goal_async)."""
+    node, _, _, _ = ontology_node
+    cancelled = []
+
+    class _Handle:
+        def cancel_goal_async(self):
+            cancelled.append(True)
+
+    node.is_navigating = True
+    node.nav_goal_handle = _Handle()
+    assert node.dispatch_engage_brakes() == "SYNC_SUCCESS"
+    assert node.dispatch_calculate_new_trajectory() == "SYNC_SUCCESS"
+    assert len(cancelled) == 2
+
+    # No active goal: nothing to cancel, no crash
+    node.is_navigating = False
+    assert node.dispatch_engage_brakes() == "SYNC_SUCCESS"
+    assert len(cancelled) == 2

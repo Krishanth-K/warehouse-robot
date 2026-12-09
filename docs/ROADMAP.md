@@ -225,22 +225,22 @@ Branch: `refactor/strip-stale-code` (**DONE 2026-12-09, awaiting owner approval 
 ---
 
 ### Phase 2: Dummy situation recognizer (`situation_node.py`)
-Branch suggestion: `feature/dummy-situation-recognizer`
+Branch: `feature/dummy-situation-recognizer` (**DONE 2026-12-10**; see [situation_recognizer.md](situation_recognizer.md)). Decisions: `/active_situations` list + `/active_situation` kept; `succeeds` applied per situation; events via `/sim_events` only (no UI buttons or scenario YAML yet; `Maintenance_In_Progress_Sit` is not published until it exists in the ontology).
 Goal: a **simple, honest simulation** of a recognizer (R7). It is not a robust perception system.
 
-- [ ] Remove the single-situation `if/elif` priority chain. The recognizer publishes **all** situations that currently hold.
-- [ ] **Interface (tentative, pending the Phase 5 discussion):** publish a list on `/active_situations` (JSON array in `std_msgs/String`); `ontology_node` runs the chain query for each situation in the list. Decide whether to keep `/active_situation` for compatibility.
-- [ ] Remove the rule that treats any obstacle within 0.8 m in front as `Human_Proximity_Sit`. Obstacle avoidance belongs to Nav2 and the `cmd_vel_filter` e-stop. Human presence comes from the scripted or manual trigger.
-- [ ] **Fix the base, shelf and line logic.** Today, being near base gives `Authorization_Required_Sit` and being anywhere else gives `At_Base_Station_Sit`; the shelf and line distances are unused. Proposed logic:
+- [x] Remove the single-situation `if/elif` priority chain. The recognizer publishes **all** situations that currently hold.
+- [x] **Interface (tentative, pending the Phase 5 discussion):** publish a list on `/active_situations` (JSON array in `std_msgs/String`); `ontology_node` runs the chain query for each situation in the list. Decide whether to keep `/active_situation` for compatibility.
+- [x] Remove the rule that treats any obstacle within 0.8 m in front as `Human_Proximity_Sit`. Obstacle avoidance belongs to Nav2 and the `cmd_vel_filter` e-stop. Human presence comes from the scripted or manual trigger.
+- [x] **Fix the base, shelf and line logic.** Today, being near base gives `Authorization_Required_Sit` and being anywhere else gives `At_Base_Station_Sit`; the shelf and line distances are unused. Proposed logic:
   - At startup near base: `Authorization_Required_Sit`. The ontology's fact-driven `succeeds` chain then advances it to `System_Startup_Sit` and `At_Base_Station_Sit`. Confirm this chain still behaves once several situations can be active.
   - Near the shelf and box not held: `Box_Lift_Ready_Sit`.
   - Box held and not near the line: `Holding_Box_Sit`.
   - Near the line and box held: `At_Assembly_Line_Sit`.
   - Box dropped: `Mission_Complete_Sit`.
   - The recognizer needs the asserted facts. It can subscribe to `/ontology/decision_telemetry` (`asserted_facts`), or `ontology_node` can publish them on a dedicated topic.
-- [ ] Note the current bug this fixes: the mission **gets stuck after reaching the shelf**, because nothing publishes `Box_Lift_Ready_Sit` or anything later.
-- [ ] Scripted or manual event injection for the dummy world: human appears or leaves, maintenance starts or ends. Use a topic (for example `/sim_events`), optionally web UI buttons, and optionally a timed scenario YAML.
-- [ ] Update the tests. `make build` passes. Summarise and get approval.
+- [x] Note the current bug this fixes: the mission **gets stuck after reaching the shelf**, because nothing publishes `Box_Lift_Ready_Sit` or anything later.
+- [x] Scripted or manual event injection for the dummy world: human appears or leaves, maintenance starts or ends. Use a topic (for example `/sim_events`), optionally web UI buttons, and optionally a timed scenario YAML.
+- [x] Update the tests. `make build` passes. Summarise and get approval.
 
 ---
 
