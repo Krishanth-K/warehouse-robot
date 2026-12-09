@@ -1,0 +1,10 @@
+# Copy to config/site_overrides.yaml (git-ignored is fine) to calibrate a real
+# site WITHOUT editing the ontology. Keys are ontology individual names; values
+# override ewhr:x_m / ewhr:y_m / ewhr:proximity_radius_m / ewhr:boundary.
+# Read by startover/world_model.py (both situation_node and ontology_node).
+overrides:
+  Base_Station: { x: 0.0, y: 0.0 }
+  Shelf_A:      { x: 2.5, y: 0.4, radius: 0.5 }
+  Line_B:       { x: -0.5, y: -1.2, radius: 0.5 }
+  Maintenance_1:
+    boundary: "1.0,-1.5 2.0,-1.5 2.0,-0.6 1.0,-0.6"

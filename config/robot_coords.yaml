@@ -1,6 +1,10 @@
+# Fallback only. The ontology is the source of truth for geometry:
+# ewhr:x_m / ewhr:y_m / ewhr:boundary on WarehouseArea individuals and the
+# TaskAssignment (starts_from / pickup_from / deliver_to). For site calibration
+# on the real robot use config/site_overrides.yaml instead of editing the OWL.
 base_station:   { x: 0.0,  y: 0.0 }
-shelf:          { x: 4.0,  y: 1.5 }
-assembly_line:  { x: -2.0, y: 0.0 }   # placeholder inside the current map; re-set after remapping
+shelf:          { x: 6.2,  y: 0.6 }
+assembly_line:  { x: -0.6, y: -1.6 }
 restricted_zone:
-  polygon: [[1.0,3.0],[3.0,3.0],[3.0,5.0],[1.0,5.0]]
-proximity_threshold_m: 1.0
+  polygon: [[1.5,-2.2],[4.5,-2.2],[4.5,-0.9],[1.5,-0.9]]
+proximity_threshold_m: 0.8

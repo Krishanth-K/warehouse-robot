@@ -1,7 +1,10 @@
-"""Unit tests for runtime norm mutation and reactive enforcement in OntologyNode."""
+"""Unit tests for the ontology-governed norm lifecycle, deontic enforcement,
+derogations, dilemmas and explanations in OntologyNode."""
 
+import json
 import os
 import sys
+import time
 
 import pytest
 import rclpy
@@ -10,27 +13,25 @@ from std_msgs.msg import String
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from startover.ontology_node import OntologyNode  # noqa: E402
-from startover.sparql_reasoner import (  # noqa: E402
-    clear_in_memory_derogation,
-    get_norm_states_sparql,
-    set_norm_state,
-)
+from startover.sparql_reasoner import get_norm_states_sparql  # noqa: E402
+
+NOMINAL = 0.22
+CAP = 0.08
 
 
 @pytest.fixture
 def ontology_node():
     rclpy.init()
     node = OntologyNode()
-    published_limits = []
-    published_vetos = []
-    published_telemetry = []
+    published_limits, published_vetos, published_telemetry = [], [], []
+    keepout, requests = [], []
 
     orig_speed_pub = node.speed_limit_pub.publish
     orig_veto_pub = node.veto_pub.publish
     orig_tel_pub = node.telemetry_pub.publish
 
     def capture_speed(msg):
-        published_limits.append(round(float(msg.data), 3))
+        published_limits.append(round(float(msg.speed_limit), 3))
         orig_speed_pub(msg)
 
     def capture_veto(msg):
@@ -44,219 +45,252 @@ def ontology_node():
     node.speed_limit_pub.publish = capture_speed
     node.veto_pub.publish = capture_veto
     node.telemetry_pub.publish = capture_telemetry
+    node.robot_if.set_keepout = lambda enabled: keepout.append(bool(enabled))
+    node.robot_if.request = lambda text: requests.append(text)
+    node.nav_client.server_is_ready = lambda: False  # no Nav2 in unit tests
 
+    node.keepout, node.requests = keepout, requests
     try:
         yield node, published_limits, published_vetos, published_telemetry
     finally:
-        # Restore static OWL defaults in owlready2's shared default_world
-        for norm_name in list(node._active_derogations.keys()):
-            clear_in_memory_derogation(node.world, norm_name)
-        set_norm_state(node.world, "Yield_To_Human_Norm", "activated")
-        set_norm_state(node.world, "Do_Not_Enter_Restricted_Area_Norm", "activated")
+        for dname in list(node._active_derogations):
+            node._end_derogation(dname, "test teardown")
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
 
 
-def test_option_a_startup_and_human_proximity_lifecycle(ontology_node):
-    """Yield_To_Human_Norm starts not_applicable (1.5 m/s) and activates on Human_Proximity_Sit."""
+def sits(node, *names):
+    node.situations_callback(String(data=json.dumps(list(names))))
+
+
+def state(node, norm):
+    return get_norm_states_sparql(node.world)[norm]
+
+
+def test_norm_lifecycle_follows_is_involved_in(ontology_node):
+    """Yield_To_Human_Norm: not_applicable -> activated (cap) -> fulfilled when the episode ends."""
     node, limits, _, _ = ontology_node
-    assert get_norm_states_sparql(node.world)["Yield_To_Human_Norm"] == "not_applicable"
-
-    # Normal navigation without human
-    node.situation_callback(String(data="At_Base_Station_Sit"))
+    sits(node, "At_Base_Station_Sit")
     node.reason_cycle()
-    assert limits[-1] == 1.5
+    assert state(node, "Yield_To_Human_Norm") == "not_applicable"
+    assert limits[-1] == NOMINAL
 
-    # Human approaches -> norm activates -> speed capped at 0.5 m/s
-    node.situation_callback(String(data="Human_Proximity_Sit"))
+    sits(node, "At_Base_Station_Sit", "Human_Proximity_Sit")
     node.reason_cycle()
-    assert get_norm_states_sparql(node.world)["Yield_To_Human_Norm"] == "activated"
-    assert limits[-1] == 0.5
+    assert state(node, "Yield_To_Human_Norm") == "activated"
+    assert limits[-1] == CAP  # value read from ewhr:speed_cap_mps
 
-    # Human leaves -> norm returns to not_applicable -> speed released to 1.5 m/s
-    node.situation_callback(String(data="At_Base_Station_Sit"))
+    sits(node, "At_Base_Station_Sit")
     node.reason_cycle()
-    assert get_norm_states_sparql(node.world)["Yield_To_Human_Norm"] == "not_applicable"
-    assert limits[-1] == 1.5
+    assert state(node, "Yield_To_Human_Norm") == "fulfilled"  # complied during the episode
+    assert limits[-1] == NOMINAL
 
 
-def test_set_norm_state_overrides_speed_immediately_during_human_proximity(ontology_node):
-    """Suspending Yield_To_Human_Norm immediately releases speed cap even while Human_Proximity_Sit stays active."""
-    node, limits, _, _ = ontology_node
-
-    node.situation_callback(String(data="Human_Proximity_Sit"))
+def test_mission_norm_is_fulfilled_by_its_fact(ontology_node):
+    """Complete_Task_With_Best_Effort_Norm is activated in mission situations and fulfilled by Mission_Logged_Fact."""
+    node, _, _, _ = ontology_node
+    sits(node, "At_Base_Station_Sit")
     node.reason_cycle()
-    assert limits[-1] == 0.5
-
-    # External suspension via /set_norm_state takes effect immediately without waiting for timer
-    node.set_norm_state_callback(String(data="Yield_To_Human_Norm:suspended"))
-    assert get_norm_states_sparql(node.world)["Yield_To_Human_Norm"] == "suspended"
-    assert limits[-1] == 1.5
-
-    # Subsequent reason_cycle does NOT revert manual suspension while situation persists
+    assert state(node, "Complete_Task_With_Best_Effort_Norm") == "activated"
+    node.asserted_facts.add("Mission_Logged_Fact")
     node.reason_cycle()
-    assert get_norm_states_sparql(node.world)["Yield_To_Human_Norm"] == "suspended"
-    assert limits[-1] == 1.5
+    assert state(node, "Complete_Task_With_Best_Effort_Norm") == "fulfilled"
 
 
-def test_set_norm_state_activates_speed_cap_without_dispatch(ontology_node):
-    """Activating Yield_To_Human_Norm via /set_norm_state immediately caps speed even when no action dispatches."""
-    import json
+def test_manual_override_holds_until_involvement_changes(ontology_node):
     node, limits, _, telemetry = ontology_node
-
-    node.situation_callback(String(data="At_Base_Station_Sit"))
+    sits(node, "At_Base_Station_Sit", "Human_Proximity_Sit")
     node.reason_cycle()
-    assert limits[-1] == 1.5
+    assert limits[-1] == CAP
+
+    node.set_norm_state_callback(String(data="Yield_To_Human_Norm:suspended"))
+    assert state(node, "Yield_To_Human_Norm") == "suspended"
+    assert limits[-1] == NOMINAL  # immediate
+    node.reason_cycle()
+    assert state(node, "Yield_To_Human_Norm") == "suspended"
+
+    sits(node, "At_Base_Station_Sit")  # episode over: override dropped
+    node.reason_cycle()
+    assert state(node, "Yield_To_Human_Norm") == "fulfilled"
 
     node.set_norm_state_callback(String(data="Yield_To_Human_Norm:activated"))
-    assert limits[-1] == 0.5
-
-    # Subsequent reason_cycle under At_Base_Station_Sit (no maintains_speed_cap)
-    # must NOT reset speed limit to 1.5 m/s while Yield_To_Human_Norm is activated.
+    assert limits[-1] == CAP
     node.reason_cycle()
-    assert limits[-1] == 0.5
-    tel_payload = json.loads(telemetry[-1])
-    assert tel_payload["norm_states"]["Yield_To_Human_Norm"] == "activated"
+    assert limits[-1] == CAP
+    assert json.loads(telemetry[-1])["norm_states"]["Yield_To_Human_Norm"] == "activated"
 
-    # Invalid payloads do not crash or mutate state
     node.set_norm_state_callback(String(data="malformed_payload"))
     node.set_norm_state_callback(String(data="Yield_To_Human_Norm:invalid_state"))
-    assert get_norm_states_sparql(node.world)["Yield_To_Human_Norm"] == "activated"
+    assert state(node, "Yield_To_Human_Norm") == "activated"
 
 
-def test_restricted_zone_veto_matrix_and_norm_toggle(ontology_node):
-    """Veto fires iff Restricted_Zone_Path_Sit is active AND Do_Not_Enter_Restricted_Area_Norm is activated."""
+def test_prohibition_is_contextual_keepout_and_veto(ontology_node):
+    """Do_Not_Enter applies only during maintenance; then keepout ON and veto while the plan crosses the zone."""
     node, _, vetos, _ = ontology_node
-
-    # 1. Non-restricted situation + norm activated -> no veto
-    node.situation_callback(String(data="At_Base_Station_Sit"))
+    sits(node, "At_Base_Station_Sit", "Restricted_Zone_Path_Sit")
     node.reason_cycle()
-    assert vetos[-1] is False
+    assert state(node, "Do_Not_Enter_Restricted_Area_Norm") == "not_applicable"
+    assert vetos[-1] is False and node.keepout[-1] is False
+    assert "Clear_Path_Established_Fact" not in node.asserted_facts  # Zone_Avoidance blocked by the gate
+    assert "Did not do Calculate_New_Trajectory" in node.explanations.latest({"blocked"})["text"]
 
-    # 2. Restricted_Zone_Path_Sit + norm activated -> veto True
-    node.situation_callback(String(data="Restricted_Zone_Path_Sit"))
+    sits(node, "At_Base_Station_Sit", "Maintenance_In_Progress_Sit", "Restricted_Zone_Path_Sit")
     node.reason_cycle()
-    assert vetos[-1] is True
+    assert state(node, "Do_Not_Enter_Restricted_Area_Norm") == "activated"
+    assert vetos[-1] is True and node.keepout[-1] is True
+    assert "Clear_Path_Established_Fact" in node.asserted_facts
 
-    # 3. Suspend Do_Not_Enter_Restricted_Area_Norm via /set_norm_state -> immediate veto False
-    node.set_norm_state_callback(String(data="Do_Not_Enter_Restricted_Area_Norm:suspended"))
-    assert vetos[-1] is False
-
-    # 4. Re-activate Do_Not_Enter_Restricted_Area_Norm -> immediate veto True
-    node.set_norm_state_callback(String(data="Do_Not_Enter_Restricted_Area_Norm:activated"))
-    assert vetos[-1] is True
-
-    # 5. Leave Restricted_Zone_Path_Sit -> veto False
-    node.situation_callback(String(data="At_Base_Station_Sit"))
+    sits(node, "At_Base_Station_Sit", "Maintenance_In_Progress_Sit")
     node.reason_cycle()
-    assert vetos[-1] is False
+    assert vetos[-1] is False and node.keepout[-1] is True
+    assert "Clear_Path_Established_Fact" not in node.asserted_facts
 
 
-def test_derogate_norm_timed_suspension_and_reinstatement(ontology_node):
-    """Timed derogation suspends Yield_To_Human_Norm and reinstates after expiry."""
-    import json
-    import time
+def test_prohibition_violation_detected_from_pose(ontology_node):
+    node, _, _, _ = ontology_node
+    sits(node, "At_Base_Station_Sit", "Maintenance_In_Progress_Sit")
+    node.reason_cycle()
+    node._pose = (3.0, -1.5)  # inside Maintenance_1 (ewhr:boundary)
+    node.reason_cycle()
+    assert state(node, "Do_Not_Enter_Restricted_Area_Norm") == "violated"
+    node._pose = (0.0, 0.0)
+    sits(node, "At_Base_Station_Sit")
+    node.reason_cycle()
+    assert state(node, "Do_Not_Enter_Restricted_Area_Norm") == "violated"  # outcome stays visible
 
+
+def test_manual_timed_derogation_and_reinstatement(ontology_node):
     node, limits, _, telemetry = ontology_node
-    node.situation_callback(String(data="Human_Proximity_Sit"))
+    sits(node, "At_Base_Station_Sit", "Human_Proximity_Sit")
     node.reason_cycle()
-    assert limits[-1] == 0.5
+    assert limits[-1] == CAP
 
-    # Derogate for 5s -> immediately releases speed cap and creates in-memory Derogation
+    node.derogate_norm_callback(String(data="bad_payload"))
+    node.derogate_norm_callback(String(data="Yield_To_Human_Norm:abc"))
+    node.derogate_norm_callback(String(data="Yield_To_Human_Norm:-2"))
+    assert state(node, "Yield_To_Human_Norm") == "activated"
+
     node.derogate_norm_callback(String(data="Yield_To_Human_Norm:5.0"))
-    assert get_norm_states_sparql(node.world)["Yield_To_Human_Norm"] == "suspended"
-    assert limits[-1] == 1.5
+    assert state(node, "Yield_To_Human_Norm") == "suspended"
+    assert limits[-1] == NOMINAL
     assert node.world.search_one(iri="*#Runtime_Derogation_Yield_To_Human_Norm") is not None
-
-    # Before expiry: reason_cycle keeps it suspended and telemetry reports active_derogations
     node.reason_cycle()
-    assert get_norm_states_sparql(node.world)["Yield_To_Human_Norm"] == "suspended"
-    assert limits[-1] == 1.5
     tel = json.loads(telemetry[-1])
-    assert len(tel["active_derogations"]) == 1
     assert tel["active_derogations"][0]["norm"] == "Yield_To_Human_Norm"
 
-    # Simulate expiry -> next reason_cycle reinstates Yield_To_Human_Norm to activated (0.5 m/s)
-    node._active_derogations["Yield_To_Human_Norm"]["expires_at"] = time.time() - 0.1
+    node._active_derogations["Runtime_Derogation_Yield_To_Human_Norm"]["expires_at"] = time.time() - 0.1
     node.reason_cycle()
-    assert get_norm_states_sparql(node.world)["Yield_To_Human_Norm"] == "activated"
-    assert limits[-1] == 0.5
+    assert state(node, "Yield_To_Human_Norm") == "activated"
+    assert limits[-1] == CAP
     assert node.world.search_one(iri="*#Runtime_Derogation_Yield_To_Human_Norm") is None
 
 
-def test_derogate_restricted_zone_veto_and_invalid_payloads(ontology_node):
-    """Timed derogation clears /ontology_veto during Restricted_Zone_Path_Sit until expiry."""
-    import time
-
+def test_emergency_derogation_needs_supervisor_and_ends_on_exit(ontology_node):
+    """S2: Request_Maintenance_Access activates Maintenance_Access_Derogation only when a Supervisor_Role agent authorised it."""
     node, _, vetos, _ = ontology_node
-    node.situation_callback(String(data="Restricted_Zone_Path_Sit"))
+    base = ["At_Base_Station_Sit", "Maintenance_In_Progress_Sit", "Urgent_Order_Sit"]
+    sits(node, *base, "Emergency_Override_Sit")
     node.reason_cycle()
-    assert vetos[-1] is True
+    assert not node._active_derogations
+    assert node.requests and "Supervisor_Role" in node.requests[-1]
+    assert node.keepout[-1] is True
 
-    # Invalid payloads ignored cleanly
-    node.derogate_norm_callback(String(data="bad_payload"))
-    node.derogate_norm_callback(String(data="Do_Not_Enter_Restricted_Area_Norm:abc"))
-    node.derogate_norm_callback(String(data="Do_Not_Enter_Restricted_Area_Norm:-2"))
-    assert get_norm_states_sparql(node.world)["Do_Not_Enter_Restricted_Area_Norm"] == "activated"
+    node.authorize_callback(String(data="Human_Worker_A"))  # not a supervisor
+    node.reason_cycle()
+    assert not node._active_derogations
 
-    # Valid derogation clears veto immediately
-    node.derogate_norm_callback(String(data="Do_Not_Enter_Restricted_Area_Norm:3.0"))
-    assert get_norm_states_sparql(node.world)["Do_Not_Enter_Restricted_Area_Norm"] == "suspended"
+    node.authorize_callback(String(data="Supervisor_A"))
+    node.reason_cycle()
+    assert "Maintenance_Access_Derogation" in node._active_derogations
+    assert node._active_derogations["Maintenance_Access_Derogation"]["authorized_by"] == "Supervisor_A"
+    node.reason_cycle()
+    assert state(node, "Do_Not_Enter_Restricted_Area_Norm") == "suspended"
+    assert node.keepout[-1] is False
+
+    # Inside the zone during the derogation is not a violation
+    node._pose = (3.0, -1.5)
+    sits(node, *base, "Restricted_Zone_Path_Sit")
+    node.reason_cycle()
+    assert state(node, "Do_Not_Enter_Restricted_Area_Norm") == "suspended"
     assert vetos[-1] is False
 
-    # Expiry reinstates veto
-    node._active_derogations["Do_Not_Enter_Restricted_Area_Norm"]["expires_at"] = time.time() - 0.1
+    # Leaving the zone: Exit_Restricted_Zone nep:deactivates the derogation
+    node._pose = (5.0, -1.5)
+    sits(node, *base, "Zone_Exited_Sit")
     node.reason_cycle()
-    assert get_norm_states_sparql(node.world)["Do_Not_Enter_Restricted_Area_Norm"] == "activated"
-    assert vetos[-1] is True
+    assert "Maintenance_Access_Derogation" not in node._active_derogations
+    node.reason_cycle()
+    assert state(node, "Do_Not_Enter_Restricted_Area_Norm") == "activated"
+    assert node.keepout[-1] is True
 
 
-def test_multi_hop_startup_chaining_and_calculate_new_trajectory_dispatch(ontology_node):
-    """Startup chain progresses Authorization_Required -> System_Startup -> At_Base_Station; Calculate_New_Trajectory is dispatched."""
-    node, _, vetos, _ = ontology_node
+def test_dilemma_recognised_mitigated_and_escalated(ontology_node):
+    node, limits, _, telemetry = ontology_node
+    sits(node, "At_Base_Station_Sit", "Human_Proximity_Sit", "Urgent_Order_Sit")
+    node.reason_cycle()
+    node.reason_cycle()
+    assert "Urgent_Delivery_Dilemma" in node._active_dilemmas
+    assert "Urgent_Delivery_Dilemma" in node._resolved_sit_names
+    assert node._active_dilemmas["Urgent_Delivery_Dilemma"]["preferred"] == ["Yield_To_Human_Norm"]
+    assert limits[-1] == CAP  # preferred norm's effect wins
+    tel = json.loads(telemetry[-1])
+    assert tel["dilemmas"][0]["principle"] == "Double_Effect_Principle"
 
-    # Cycle 1: Authorization_Required_Sit asserts Authorized_Fact
+    node._active_dilemmas["Urgent_Delivery_Dilemma"]["since"] -= 20  # past ewhr:timeout_sec
+    node.reason_cycle()
+    assert "Escalation_Required_Sit" in node._resolved_sit_names
+    assert "Override_Requested_Fact" in node.asserted_facts
+    assert any("supervisor override" in r for r in node.requests)
+
+    sits(node, "At_Base_Station_Sit", "Urgent_Order_Sit")
+    node.reason_cycle()
+    node.reason_cycle()
+    assert "Urgent_Delivery_Dilemma" not in node._active_dilemmas
+
+
+def test_explanations_and_ask_why(ontology_node):
+    node, _, _, _ = ontology_node
+    answers = []
+    orig = node.explanation_pub.publish
+    node.explanation_pub.publish = lambda msg: answers.append(json.loads(msg.data)) or orig(msg)
+    sits(node, "Authorization_Required_Sit")
+    node.reason_cycle()
+    latest = node.explanations.latest({"dispatch"})
+    assert "Verify_Server_Credentials" in latest["text"] and "Accept_Task_Assignments_Norm" in latest["text"]
+    assert node.world.search_one(iri=f"*#Expl_{latest['id']}") is not None
+    assert node.world.search_one(iri=f"*#Rationale_{latest['id']}") is not None
+
+    node.ask_callback(String(data="why?"))
+    assert answers[-1]["kind"] == "answer" and answers[-1]["answer"]
+    assert node.world.search_one(iri="*#Last_Answer") is not None
+
+
+def test_multi_hop_startup_chaining(ontology_node):
+    node, _, _, _ = ontology_node
     node.situation_callback(String(data="Authorization_Required_Sit"))
     node.reason_cycle()
     assert node._last_resolved_sit.name == "Authorization_Required_Sit"
     assert "Authorized_Fact" in node.asserted_facts
-
-    # Cycle 2: Escalates to System_Startup_Sit and asserts System_Healthy_Fact
     node.reason_cycle()
     assert node._last_resolved_sit.name == "System_Startup_Sit"
     assert "System_Healthy_Fact" in node.asserted_facts
-
-    # Cycle 3: Multi-hop chains Authorization_Required_Sit -> System_Startup_Sit -> At_Base_Station_Sit
     node.reason_cycle()
     assert node._last_resolved_sit.name == "At_Base_Station_Sit"
-
-    # Restricted_Zone_Path_Sit dispatches Calculate_New_Trajectory cleanly and asserts veto
-    node.situation_callback(String(data="Restricted_Zone_Path_Sit"))
-    node.reason_cycle()
-    assert "Clear_Path_Established_Fact" in node.asserted_facts
-    assert vetos[-1] is True
-
-    # Leaving Restricted_Zone_Path_Sit clears Clear_Path_Established_Fact for future encounters
-    node.situation_callback(String(data="At_Base_Station_Sit"))
-    node.reason_cycle()
-    assert "Clear_Path_Established_Fact" not in node.asserted_facts
-    assert vetos[-1] is False
+    assert state(node, "Accept_Task_Assignments_Norm") == "fulfilled"
 
 
-def test_drive_to_shelf_waits_for_nav2_and_dispatches_async(ontology_node):
-    """Drive_To_Shelf_Coordinates does not falsely assert Robot_At_Shelf_Fact before Nav2 is ready."""
+def test_drive_to_shelf_waits_for_nav2_and_uses_ontology_coords(ontology_node):
     node, _, _, _ = ontology_node
     sent_goals = []
+    assert node.coords["shelf"] == {"x": 6.2, "y": 0.6}  # Shelf_A via Order_101_Fetch_Box
+    assert node.coords["assembly_line"] == {"x": -0.6, "y": -1.6}
 
-    node.nav_client.server_is_ready = lambda: False
-    node.situation_callback(String(data="At_Base_Station_Sit"))
+    sits(node, "At_Base_Station_Sit")
     node.reason_cycle()
-    assert "Robot_At_Shelf_Fact" not in node.asserted_facts
     assert "Robot_At_Shelf_Fact" not in node.pending_facts
     assert node.nav2_available is False
 
-    # Once Nav2 becomes ready, next cycle sends the goal as ASYNC_STARTED
     node.nav_client.server_is_ready = lambda: True
 
     class _DummyFuture:
@@ -265,56 +299,32 @@ def test_drive_to_shelf_waits_for_nav2_and_dispatches_async(ontology_node):
 
     node.nav_client.send_goal_async = lambda goal: sent_goals.append(goal) or _DummyFuture()
     node.reason_cycle()
-    assert node.nav2_available is True
-    assert node.is_navigating is True
+    assert node.nav2_available is True and node.is_navigating is True
     assert len(sent_goals) == 1
+    assert sent_goals[0].pose.pose.position.x == pytest.approx(6.2)
     assert "Robot_At_Shelf_Fact" in node.pending_facts
-    assert "Robot_At_Shelf_Fact" not in node.asserted_facts
 
 
-def test_multiple_active_situations_are_all_resolved(ontology_node):
-    """/active_situations drives several situations at once: mission chain + overlays."""
-    import json
-    node, limits, vetos, _ = ontology_node
-
-    # Mission situation plus Human_Proximity overlay: Yield norm caps speed
-    node.situations_callback(String(data=json.dumps(["At_Base_Station_Sit", "Human_Proximity_Sit"])))
-    node.nav_client.server_is_ready = lambda: False
+def test_multiple_active_situations_and_invalid_payload(ontology_node):
+    node, _, _, _ = ontology_node
+    sits(node, "At_Base_Station_Sit", "Human_Proximity_Sit")
     node.reason_cycle()
     assert node._resolved_sit_names == {"At_Base_Station_Sit", "Human_Proximity_Sit"}
-    assert get_norm_states_sparql(node.world)["Yield_To_Human_Norm"] == "activated"
-    assert limits[-1] == 0.5
-    assert vetos[-1] is False
 
-    # Restricted_Zone_Path_Sit overlay raises the veto and dispatches its action
-    node.situations_callback(
-        String(data=json.dumps(["At_Base_Station_Sit", "Restricted_Zone_Path_Sit"]))
-    )
-    node.reason_cycle()
-    assert vetos[-1] is True
-    assert "Clear_Path_Established_Fact" in node.asserted_facts
-    assert get_norm_states_sparql(node.world)["Yield_To_Human_Norm"] == "not_applicable"
-
-    # Overlay gone -> veto released, fact cleared
-    node.situations_callback(String(data=json.dumps(["At_Base_Station_Sit"])))
-    node.reason_cycle()
-    assert vetos[-1] is False
-    assert "Clear_Path_Established_Fact" not in node.asserted_facts
-
-    # Each active situation follows its own succeeds chain
-    node.situations_callback(String(data=json.dumps(["Authorization_Required_Sit"])))
-    node.reason_cycle()
-    node.reason_cycle()
-    node.reason_cycle()
+    sits(node, "Authorization_Required_Sit")
+    for _ in range(3):
+        node.reason_cycle()
     assert node._resolved_sit_names == {"At_Base_Station_Sit"}
 
-    # Invalid payload is ignored
     node.situations_callback(String(data="not json"))
     assert node.active_situation_names == ["Authorization_Required_Sit"]
 
+    sits(node, "Totally_Unknown_Sit")
+    node.reason_cycle()
+    assert node._resolved_sit_names == set()
+
 
 def test_brake_and_trajectory_dispatch_cancel_the_active_nav_goal(ontology_node):
-    """Cancelling goes through the goal handle (ActionClient has no cancel_goal_async)."""
     node, _, _, _ = ontology_node
     cancelled = []
 
@@ -328,26 +338,20 @@ def test_brake_and_trajectory_dispatch_cancel_the_active_nav_goal(ontology_node)
     assert node.dispatch_calculate_new_trajectory() == "SYNC_SUCCESS"
     assert len(cancelled) == 2
 
-    # No active goal: nothing to cancel, no crash
     node.is_navigating = False
     assert node.dispatch_engage_brakes() == "SYNC_SUCCESS"
     assert len(cancelled) == 2
 
 
-def test_runtime_maintenance_situation_is_created_in_memory(ontology_node):
-    """Maintenance_In_Progress_Sit is not in M0: it is created in memory and resolves cleanly."""
-    import json
-    node, _, _, telemetry = ontology_node
-
-    node.situations_callback(
-        String(data=json.dumps(["At_Base_Station_Sit", "Maintenance_In_Progress_Sit"]))
-    )
-    node.nav_client.server_is_ready = lambda: False
+def test_plan_outside_the_repertoire_is_not_dispatched(ontology_node):
+    """NEP top-down route: PR2_001 nep:selects_plans_from Warehouse_Plan_Repetoire nep:includes <plan>."""
+    node, _, _, _ = ontology_node
+    assert "Transport_To_Shelf_Plan" in node.plan_repertoire
+    assert "Emergency_Access_Plan" in node.plan_repertoire
+    node.plan_repertoire = {"Initialization_Plan"}
+    sits(node, "Authorization_Required_Sit")
     node.reason_cycle()
-    assert node._resolved_sit_names == {"At_Base_Station_Sit", "Maintenance_In_Progress_Sit"}
-    assert node.world.search_one(iri="*#Maintenance_In_Progress_Sit") is not None
-
-    # Unknown names are still rejected (no silent creation)
-    node.situations_callback(String(data=json.dumps(["Totally_Unknown_Sit"])))
+    assert "Authorized_Fact" in node.asserted_facts
+    sits(node, "At_Base_Station_Sit")
     node.reason_cycle()
-    assert node._resolved_sit_names == set()
+    assert "not in the plan repertoire" in node.explanations.latest({"blocked"})["text"]

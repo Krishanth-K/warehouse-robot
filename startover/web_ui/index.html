@@ -172,6 +172,17 @@
         <div class="list" id="derogationsList"><span class="empty">None</span></div>
       </section>
 
+      <section class="card" id="dilemmasPanel">
+        <h2>Ethical Dilemmas</h2>
+        <div class="list" id="dilemmasList"><span class="empty">None</span></div>
+      </section>
+
+      <section class="card" id="demoPanel">
+        <h2>Demo Controls</h2>
+        <div class="chips" id="demoButtons"></div>
+        <div class="list" id="requestsList" style="margin-top:8px"></div>
+      </section>
+
       <section class="card" id="escalationPanel">
         <h2>Situation Timers &amp; Escalation</h2>
         <div class="list" id="timersList"><span class="empty">No active timers</span></div>
@@ -205,6 +216,11 @@
         <h2>Reasoning Narrative</h2>
         <div class="narrative" id="narrativeBox">Waiting for ontology_node telemetry...</div>
       </section>
+
+      <section class="card" id="explanationPanel">
+        <h2>Explanations (nep:Explanation) <button id="askWhy">Ask why?</button></h2>
+        <div class="list" id="explanationsList"><span class="empty">None yet</span></div>
+      </section>
     </div>
   </div>
 
@@ -235,7 +251,7 @@
       el('odomYaw').textContent = `${Number(odom.yaw || 0).toFixed(2)} rad`;
       el('odomSpeed').textContent = `${Number(odom.linear_speed || 0).toFixed(2)} m/s`;
       el('cmdVel').textContent = `${Number(cmd.linear_x || 0).toFixed(2)} / ${Number(cmd.angular_z || 0).toFixed(2)}`;
-      el('speedLimit').textContent = `${Number(msg.speed_limit ?? 1.5).toFixed(2)} m/s`;
+      el('speedLimit').textContent = `${Number(msg.speed_limit ?? 0.22).toFixed(2)} m/s`;
       el('navStatus').textContent = nav.is_navigating ? `ACTIVE (${nav.waypoints_remaining || 0} wps)` : 'IDLE';
 
       const veto = Boolean(msg.ontology_veto);
@@ -258,24 +274,44 @@
         return `<div class="row-item"><span>${e.action_name}</span><span class="badge ${cls}">${e.status}</span></div>`;
       }).join('');
 
-      // Norms
+      // Norms (deontic type + lifecycle state)
       const normStates = t.norm_states || {};
+      const normInfo = t.norms || {};
       const normNames = Object.keys(normStates).sort();
       el('normsList').innerHTML = normNames.length
         ? normNames.map(name => {
             const st = normStates[name];
-            return `<div class="row-item"><span>${name}</span><span class="badge ${normBadgeClass(st)}">${st}</span></div>`;
+            const dt = (normInfo[name] || {}).deontic || '';
+            return `<div class="row-item"><span>${name} <small>${dt}</small></span><span class="badge ${normBadgeClass(st)}">${st}</span></div>`;
           }).join('')
         : '<span class="empty">Waiting for telemetry...</span>';
+      const enf = t.enforcement || {};
+      if (enf.keepout != null) el('speedLimit').textContent += enf.keepout ? ' | keepout ON' : ' | keepout off';
 
       // Derogations
       const derogs = t.active_derogations || [];
       el('derogationsList').innerHTML = derogs.length
         ? derogs.map(d => {
-            const rem = d.remaining_sec != null ? `${d.remaining_sec.toFixed(1)}s` : (d.awaiting_facts || []).join(',');
-            return `<div class="row-item"><span>${d.norm}</span><span class="badge b-amber">suspended (${rem})</span></div>`;
+            const rem = d.remaining_sec != null ? `${d.remaining_sec.toFixed(0)}s left` : 'until deactivated';
+            const who = d.authorized_by ? `, by ${d.authorized_by}` : '';
+            return `<div class="row-item"><span>${d.derogation || ''}: ${d.norm}</span><span class="badge b-amber">suspended (${rem}${who})</span></div>`;
           }).join('')
         : '<span class="empty">None</span>';
+
+      // Dilemmas
+      const dils = t.dilemmas || [];
+      el('dilemmasList').innerHTML = dils.length
+        ? dils.map(d => `<div class="row-item"><span>${d.dilemma}: ${d.caused_by.join(' vs ')} &rarr; ${d.principle} prefers ${d.preferred.join(', ')}</span>`
+            + `<span class="badge ${d.escalated ? 'b-red' : 'b-amber'}">${d.escalated ? 'ESCALATED' : `${d.elapsed_sec}s / ${d.timeout_sec}s`}</span></div>`).join('')
+        : '<span class="empty">None</span>';
+
+      // Explanations and requests
+      const expl = (msg.explanations || []).slice().reverse();
+      el('explanationsList').innerHTML = expl.length
+        ? expl.map(e => `<div class="row-item"><span>${e.kind === 'answer' ? '<b>Q: ' + e.question + '</b> ' + e.answer : e.text}</span><span class="badge b-blue">${e.kind}</span></div>`).join('')
+        : '<span class="empty">None yet</span>';
+      const reqs = (msg.requests || []).slice().reverse();
+      el('requestsList').innerHTML = reqs.map(r => `<div class="row-item"><span>${r}</span><span class="badge b-red">request</span></div>`).join('');
 
       // Timers & Escalation
       const transitions = t.situation_transitions || {};
@@ -305,6 +341,7 @@
 
     function connect() {
       const ws = new WebSocket(WS_URL);
+      socket = ws;
       ws.onopen = () => {
         el('wsDot').classList.add('ok');
         el('wsStatus').textContent = 'CONNECTED';
@@ -324,6 +361,19 @@
       };
       ws.onerror = () => ws.close();
     }
+
+    let socket = null;
+    const DEMO_EVENTS = ['maintenance_start', 'maintenance_end', 'urgent_order', 'urgent_cleared',
+      'human_appears', 'human_leaves', 'emergency_override:Supervisor_A',
+      'emergency_override:Human_Worker_A', 'emergency_end'];
+    el('demoButtons').innerHTML = DEMO_EVENTS.map(e => `<button data-ev="${e}">${e}</button>`).join(' ');
+    el('demoButtons').addEventListener('click', (ev) => {
+      const e = ev.target.dataset.ev;
+      if (e && socket && socket.readyState === 1) socket.send(JSON.stringify({type: 'sim_event', data: e}));
+    });
+    el('askWhy').addEventListener('click', () => {
+      if (socket && socket.readyState === 1) socket.send(JSON.stringify({type: 'ask', data: 'why?'}));
+    });
 
     connect();
   </script>

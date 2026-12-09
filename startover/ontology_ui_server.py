@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Read-only HTTP + WebSocket telemetry server for live ontology monitoring.
+"""HTTP + WebSocket telemetry server for live ontology monitoring.
 
 Serves static files from `startover/web_ui/` on HTTP port 8080 and streams
 real-time ROS 2 & ontology reasoning state frames over WebSocket on port 8081.
 Start explicitly via `make ontology-ui`.
+
+The only inbound messages accepted are the demo controls (ROADMAP Phase 11):
+  {"type": "sim_event", "data": "<event>"}  -> /sim_events (whitelisted events)
+  {"type": "ask", "data": "why?"}          -> /ontology/ask
 """
 
 import asyncio
@@ -18,7 +22,8 @@ import rclpy
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
-from std_msgs.msg import Bool, Float32, String
+from nav2_msgs.msg import SpeedLimit
+from std_msgs.msg import Bool, String
 
 from startover.venv_utils import ensure_venv_site_packages
 
@@ -27,6 +32,12 @@ import websockets  # noqa: E402
 
 HTTP_PORT = 8080
 WS_PORT = 8081
+MAX_EXPLANATIONS = 12
+ALLOWED_EVENTS = {
+    "human_appears", "human_leaves", "maintenance_start", "maintenance_end",
+    "urgent_order", "urgent_cleared", "emergency_override:Supervisor_A",
+    "emergency_override:Human_Worker_A", "emergency_end",
+}
 
 
 class StateBuffer:
@@ -36,7 +47,7 @@ class StateBuffer:
         self.lock = threading.Lock()
         self.telemetry = {}
         self.active_situation = "None"
-        self.speed_limit = 1.5
+        self.speed_limit = 0.22
         self.ontology_veto = False
         self.odom = {
             "x": 0.0,
@@ -46,6 +57,8 @@ class StateBuffer:
             "angular_speed": 0.0,
         }
         self.cmd_vel = {"linear_x": 0.0, "angular_z": 0.0}
+        self.explanations = []   # newest last, from /ontology/explanation
+        self.requests = []       # requests to humans, from /ontology/requests
         self.connected_clients = set()
 
     def get_full_state(self) -> dict:
@@ -58,6 +71,8 @@ class StateBuffer:
                 "ontology_veto": self.ontology_veto,
                 "odom": dict(self.odom),
                 "cmd_vel": dict(self.cmd_vel),
+                "explanations": list(self.explanations),
+                "requests": list(self.requests),
             }
 
 
@@ -88,8 +103,12 @@ class OntologyUIServer(Node):
         self.create_subscription(String, "/active_situation", self.situation_cb, 10)
         self.create_subscription(Odometry, "/odom", self.odom_cb, 10)
         self.create_subscription(Twist, "/cmd_vel", self.cmd_vel_cb, 10)
-        self.create_subscription(Float32, "/speed_limit", self.speed_limit_cb, 10)
+        self.create_subscription(SpeedLimit, "/speed_limit", self.speed_limit_cb, 10)
         self.create_subscription(Bool, "/ontology_veto", self.veto_cb, 10)
+        self.create_subscription(String, "/ontology/explanation", self.explanation_cb, 10)
+        self.create_subscription(String, "/ontology/requests", self.request_cb, 10)
+        self.sim_event_pub = self.create_publisher(String, "/sim_events", 10)
+        self.ask_pub = self.create_publisher(String, "/ontology/ask", 10)
 
         self.web_dir = self._resolve_web_dir()
         self.loop = None
@@ -125,14 +144,41 @@ class OntologyUIServer(Node):
             STATE.telemetry = data
         self.broadcast_state()
 
+    def explanation_cb(self, msg: String):
+        try:
+            entry = json.loads(msg.data)
+        except ValueError:
+            return
+        with STATE.lock:
+            STATE.explanations = (STATE.explanations + [entry])[-MAX_EXPLANATIONS:]
+        self.broadcast_state()
+
+    def request_cb(self, msg: String):
+        with STATE.lock:
+            STATE.requests = (STATE.requests + [msg.data])[-5:]
+        self.broadcast_state()
+
+    def handle_inbound(self, raw: str):
+        """Demo controls from the dashboard (whitelisted)."""
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            return
+        kind, text = data.get("type"), str(data.get("data", "")).strip()
+        if kind == "sim_event" and text in ALLOWED_EVENTS:
+            self.sim_event_pub.publish(String(data=text))
+            self.get_logger().info(f"[UI Server] demo control -> /sim_events {text}")
+        elif kind == "ask":
+            self.ask_pub.publish(String(data=text[:200] or "why?"))
+
     def situation_cb(self, msg: String):
         with STATE.lock:
             STATE.active_situation = msg.data.strip() or "None"
         self.broadcast_state()
 
-    def speed_limit_cb(self, msg: Float32):
+    def speed_limit_cb(self, msg: SpeedLimit):
         with STATE.lock:
-            STATE.speed_limit = float(msg.data)
+            STATE.speed_limit = float(msg.speed_limit)
         self.broadcast_state()
 
     def veto_cb(self, msg: Bool):
@@ -195,9 +241,8 @@ class OntologyUIServer(Node):
             STATE.connected_clients.add(websocket)
             try:
                 await websocket.send(json.dumps(STATE.get_full_state()))
-                async for _ in websocket:
-                    # Read-only stream; ignore inbound messages
-                    pass
+                async for raw in websocket:
+                    self.handle_inbound(raw)
             except Exception:
                 pass
             finally:

@@ -19,7 +19,8 @@ import math
 import rclpy
 from rclpy.node import Node
 from geometry_msgs.msg import Twist, TwistStamped
-from std_msgs.msg import Float32, Bool
+from std_msgs.msg import Bool
+from nav2_msgs.msg import SpeedLimit
 from sensor_msgs.msg import LaserScan
 
 # Distance (m) at which the E-stop kicks in (front arc, ±30 indices)
@@ -30,7 +31,8 @@ SLOW_DIST    = 0.80   # already handled by ontology, but double-checked here
 class CmdVelFilter(Node):
     def __init__(self):
         super().__init__('cmd_vel_filter')
-        self.speed_limit  = 1.5    # m/s cap (lowered by ontology via /speed_limit)
+        self.speed_limit  = 0.22   # m/s cap (TurtleBot3 Burger max; set by ontology via /speed_limit)
+        self.max_speed    = 0.22   # reference for percentage limits
         self.veto_active  = False  # ontology hard-stop flag
         self.estop_active = False  # LiDAR emergency stop flag
 
@@ -39,8 +41,8 @@ class CmdVelFilter(Node):
         self.create_subscription(Twist,        '/cmd_vel_nav',    self.twist_cb,         10)
         # teleop_keyboard in ROS 2 Jazzy (TwistStamped)
         self.create_subscription(TwistStamped, '/cmd_vel_teleop', self.twist_stamped_cb, 10)
-        # Ontology speed cap
-        self.create_subscription(Float32,      '/speed_limit',    self.limit_cb,         10)
+        # Ontology speed cap (nav2_msgs/SpeedLimit, same message Nav2's controller reads)
+        self.create_subscription(SpeedLimit,   '/speed_limit',    self.limit_cb,         10)
         # Ontology hard-stop veto
         self.create_subscription(Bool,         '/ontology_veto',  self.veto_cb,          10)
         # LiDAR for independent emergency stop
@@ -59,9 +61,15 @@ class CmdVelFilter(Node):
         )
 
     # ── Speed limit ────────────────────────────────────────────────────
-    def limit_cb(self, msg: Float32):
-        if msg.data != self.speed_limit:
-            self.speed_limit = msg.data
+    def limit_cb(self, msg: SpeedLimit):
+        if msg.speed_limit <= 0.0:
+            limit = self.max_speed  # 0 means "no limit" in nav2_msgs/SpeedLimit
+        elif msg.percentage:
+            limit = self.max_speed * msg.speed_limit / 100.0
+        else:
+            limit = msg.speed_limit
+        if limit != self.speed_limit:
+            self.speed_limit = limit
             self.get_logger().info(f"[Filter] Speed limit → {self.speed_limit:.2f} m/s")
 
     # ── Ontology veto ──────────────────────────────────────────────────
