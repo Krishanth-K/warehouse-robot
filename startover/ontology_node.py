@@ -19,6 +19,7 @@ import sys
 import time
 
 import rclpy
+import rclpy.executors
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import PoseWithCovarianceStamped
@@ -144,6 +145,16 @@ class OntologyNode(Node):
         self.telemetry_pub = self.create_publisher(String, '/ontology/decision_telemetry', 10)
         self.explanation_pub = self.create_publisher(String, '/ontology/explanation', 10)
         self.explanations = ExplanationStore(self.world)
+        # Run log (ideas doc #1, #11): every explanation as JSONL, and the live
+        # graph saved on shutdown, under $EWHR_RUN_LOG_DIR or ~/.ros/ewhr_runs.
+        self.run_log_dir = os.environ.get("EWHR_RUN_LOG_DIR", os.path.expanduser("~/.ros/ewhr_runs"))
+        self.run_id = time.strftime("run_%Y%m%d_%H%M%S")
+        self._run_log = None
+        try:
+            os.makedirs(self.run_log_dir, exist_ok=True)
+            self._run_log = open(os.path.join(self.run_log_dir, self.run_id + ".jsonl"), "a", buffering=1)
+        except OSError as e:
+            self.get_logger().warn(f"Run log disabled ({e})")
 
         # 6. Traversal Cycle Timer
         self.reason_timer = self.create_timer(1.0, self.reason_cycle)
@@ -322,6 +333,8 @@ class OntologyNode(Node):
     def _explain(self, kind, text, plan_action=None, extra=None):
         entry = self.explanations.add(kind, text, plan_action=plan_action, extra=extra)
         self.explanation_pub.publish(String(data=json.dumps(entry)))
+        if self._run_log is not None:
+            self._run_log.write(json.dumps({**entry, "situations": sorted(self._resolved_sit_names)}) + "\n")
         self.get_logger().info(f"[ONTO-EXPLAIN] {text}")
         return entry
 
@@ -493,6 +506,11 @@ class OntologyNode(Node):
 
         # Derogations this action would activate need an authorised AgentRole (Phase 15)
         activates, deactivates = get_action_derogation_links(self.world, action.name)
+        if deactivates and not activates and not (set(deactivates) & set(self._active_derogations)):
+            # Nothing to deactivate (e.g. leaving the zone without a derogation): no-op
+            self.publish_telemetry(stage=3, situation=active_sit, active_actions=active_actions, plan_action=plan_action, plan=plan,
+                                   narrative=f"{action.name} skipped: none of {', '.join(deactivates)} is active.")
+            return
         authorizer = None
         for dname in activates:
             ok, authorizer = self._authorized_for(dname)
@@ -984,13 +1002,36 @@ class OntologyNode(Node):
         self.pending_facts.clear()
 
 
+    def save_run(self):
+        """Save the live knowledge graph (norm states, facts, explanations) for inspection in Protégé."""
+        if self._run_log is None:
+            return None
+        path = os.path.join(self.run_log_dir, self.run_id + ".owl")
+        try:
+            self.world.save(file=path, format="rdfxml")
+            self._run_log.close()
+            self._run_log = None
+            return path
+        except Exception as e:
+            self.get_logger().warn(f"Could not save the run graph: {e}")
+            return None
+
+
 def main(args=None):
     rclpy.init(args=args)
     node = OntologyNode()
-    if rclpy.ok():
-        rclpy.spin(node)
-    node.destroy_node()
-    rclpy.shutdown()
+    try:
+        if rclpy.ok():
+            rclpy.spin(node)
+    except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
+        pass
+    finally:
+        path = node.save_run()
+        if path:
+            print(f"[ontology_node] run saved: {path}")
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == '__main__':

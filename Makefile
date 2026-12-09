@@ -9,7 +9,7 @@ SCENARIO_SEC ?= 260
 HEADLESS ?= 0
 HEADLESS_ARG := $(if $(filter 1 true,$(HEADLESS)),headless:=true,headless:=false)
 
-.PHONY: all build ontology test monitor ui ontology-ui sim rviz slam nav clean-sim map-save teleop scenario real-bringup real-slam real-map-save real-mask real-nav real-demo
+.PHONY: all build ontology test monitor ui ontology-ui sim rviz slam nav clean-sim map-save teleop scenario metrics real-bringup real-slam real-map-save real-mask real-nav real-demo
 
 all: build clean-sim
 	@echo "Launching simulation and RViz with $(WORLD)..."
@@ -80,6 +80,10 @@ ui:
 # ── Demo scenarios (ROADMAP Phase 11): headless sim + Nav2 + timed events ──
 scenario:
 	SUMMARY_LINES=80 bash $(PKG_DIR)/scripts/sim_check.sh $(SCENARIO_SEC) 1 $(PKG_DIR)/scenarios/$(SCENARIO).events
+
+# Norm-compliance metrics of the newest run log (~/.ros/ewhr_runs), or RUNS="a.jsonl b.jsonl"
+metrics:
+	python3 $(PKG_DIR)/scripts/run_metrics.py $(RUNS)
 
 # ── Real TurtleBot3 Burger (ROADMAP Phases 10/14, see docs/real_robot_runbook.md) ──
 real-bringup:
