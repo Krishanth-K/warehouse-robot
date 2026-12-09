@@ -1,0 +1,7 @@
+# ArUco (DICT_4X4_50) marker id -> /sim_events (startover/marker_event_node.py).
+# Same event strings as the dashboard buttons and scenarios/*.events.
+markers:
+  7:  {appear: human_appears, leave: human_leaves}             # worker's badge
+  12: {appear: maintenance_start, leave: maintenance_end}      # cone at Aisle B
+  21: {appear: "emergency_override:Supervisor_A", leave: emergency_end}  # supervisor card
+  30: {appear: urgent_order, leave: urgent_cleared}            # urgent order card

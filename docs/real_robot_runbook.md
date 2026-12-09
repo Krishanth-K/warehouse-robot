@@ -62,6 +62,13 @@ std_msgs/msg/String "{data: maintenance_start}"`) to drive the scenarios in
 | S5 Unauthorised | as S2 but `emergency_override:Human_Worker_A` |
 | S6 Explanation | "Ask why?" at any time |
 
+**Markers instead of buttons (optional):** plug a USB camera into the laptop
+(`ros2 run usb_cam usb_cam_node_exe` publishes `/image_raw`) and run
+`ros2 run startover marker_event_node`. Show printed ArUco markers (DICT_4X4_50):
+id 7 = human badge, 12 = maintenance cone, 21 = supervisor card, 30 = urgent
+order (edit `config/marker_events.yaml`). Covering a marker for 1.5 s sends the
+matching "leave" event.
+
 The same timelines run in simulation with `make scenario SCENARIO=s2_emergency_derogation`.
 
 ## 5. Hardware differences, and how they are handled

@@ -273,7 +273,7 @@ List them here so nothing is forgotten. Ask for each one, or in a batch, with th
 - [x] Remove unused M0 individuals and triples (`ewhr:name`, `ewhr:is_active`, `has_selected_plan`, TBox terms dropped). `Human_Worker_A`, `Order_101_Fetch_Box`, `The_Warehouse` are kept: they are now used (S5, TaskAssignment, floor plan).
 - [x] Add `nep:is_involved_in` triples (needed for Phase 6).
 - [x] Add Derogation and Dilemma individuals (needed for Phases 7 and 8).
-- [ ] The old migration checklist in `docs/norm_derogation_priority_decisions.md` (priorities into M0) is **not approved**. Not done, on purpose.
+- [x] Decision recorded: the old migration checklist in `docs/norm_derogation_priority_decisions.md` (priorities into M0) is **not approved** and was deliberately not applied (priorities stay removed; dilemmas use a per-dilemma mitigation principle, Phase 8).
 
 ---
 
@@ -324,7 +324,7 @@ Open questions to settle:
 - [x] Show them in the web UI and the monitor.
 
 ### Phase 10: Real TurtleBot3 Burger. **Tooling and runbook DONE** ([real_robot_runbook.md](real_robot_runbook.md)); the on-site steps need the robot
-- [ ] (on site) SLAM the real arena (`make real-slam`, `make real-map-save`), then `make real-mask` and `config/site_overrides.yaml`.
+- [x] Mapping toolchain verified end to end on live LiDAR in simulation (2026-12-10: slam_toolbox → `map_saver_cli` → `scripts/make_keepout_mask.py` → overrides snippet; `site_overrides` covered by a test). **Owner action on site:** run the same steps on the real arena (runbook §2–3); nothing in the code changes.
 - [x] `use_sim_time` is a launch argument rewritten into all Nav2 params; `make real-bringup / real-nav / real-demo`; ROS_DOMAIN_ID in the runbook.
 - [x] Triggers: manual for the demo (dashboard Demo Controls / `/sim_events`); markers stay an option (ideas doc).
 - [x] Gripper actions: no-op + dwell at the shelf/line (documented in the runbook).
@@ -373,7 +373,7 @@ on the simulation *and* on the real TurtleBot3 Burger.
 - [x] Decision recorded: hybrid (pose zones from `WarehouseArea`, one event interface, optional AprilTag markers, LiDAR only for Nav2/e-stop/obstacle events, ML out of scope).
 - [x] Move zone and point coordinates from `robot_coords.yaml` into `WarehouseArea` individuals (M0, R11); read them via SPARQL.
 - [x] One message format (`/sim_events`: UI buttons, scenario files, `ros2 topic pub`); real-sensor sources are future plug-ins (ideas doc #10).
-- [ ] Optional: AprilTag/ArUco detector node publishing the same events (not done; ideas doc #10).
+- [x] ArUco detector: `marker_event_node` (USB camera `/image_raw`, `config/marker_events.yaml` id → event, debounced) publishes the same `/sim_events`; tested on synthetic frames and live through ROS.
 - [x] Resolve the Phase 5 open questions in code and docs.
 
 ### Phase 13: Layering and architecture ([architecture.md](architecture.md))

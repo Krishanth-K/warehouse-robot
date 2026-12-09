@@ -52,7 +52,7 @@ team. ✅ = implemented in this pass.
 8. ✅ **Generic lifecycle and effects** (Phase 6): adding norms is data-only.
 9. ✅ **Layer-3 adapter** (`robot_interface.py`): the ontology node no longer
    touches Nav2 types; a real-robot or another-robot adapter is one file.
-10. **Event sources as plugins (M).** `/sim_events` is the single event interface.
+10. ✅ (ArUco part) **Event sources as plugins (M).** *Done:* `marker_event_node`. `/sim_events` is the single event interface.
     Add small nodes that publish the same strings: AprilTag "human badge" → 
     `human_appears/leaves`; a USB button → `emergency_override:Supervisor_A`; a
     web form for `urgent_order`. The recognizer does not change.
