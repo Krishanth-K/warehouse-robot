@@ -66,3 +66,15 @@ def test_every_repertoire_plan_satisfies_a_norm(world):
     plans = robot_plan_repertoire(world)
     satisfied = {p.name for p, _ in world.sparql(P + "SELECT ?p ?n WHERE { ?p nep:satisfies ?n . }")}
     assert plans and plans <= satisfied, plans - satisfied
+
+
+def test_site_overrides_calibrate_geometry_without_editing_owl(world):
+    from startover.world_model import load_world_model
+    wm = load_world_model(world, overrides={
+        "Shelf_A": {"x": 2.5, "y": 0.4, "radius": 0.5},
+        "Maintenance_1": {"boundary": "1.0,-1.5 2.0,-1.5 2.0,-0.6 1.0,-0.6"},
+    })
+    assert wm["places"]["Shelf_A"] == {"x": 2.5, "y": 0.4, "radius": 0.5}
+    assert wm["areas"]["Maintenance_1"]["boundary"][0] == (1.0, -1.5)
+    assert wm["areas"]["Maintenance_1"]["area_type"] == "restricted_area"
+    assert load_world_model(world, overrides={})["places"]["Shelf_A"]["x"] == 6.2
