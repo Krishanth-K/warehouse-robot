@@ -250,19 +250,19 @@ Goal: a **simple, honest simulation** of a recognizer (R7). It is not a robust p
 ---
 
 ### Phase 3: TBox cleanup (NEP, EWHR, TLO files only; **not M0**)
-Branch suggestion: `refactor/strip-tbox`
+Branch: `refactor/strip-tbox` (**DONE 2026-12-10**, see [tbox_cleanup.md](tbox_cleanup.md): SWRL removed, namespace unified, 4 unused EWHR terms removed; NEP upper ontology deliberately kept, with reasons).
 
-- [ ] **Remove the SWRL rules** from `ERAS-NEP-owl-manchester-axioms.owl`. There are 7; they never run, because the code never calls `sync_reasoner`. Also remove the commented `sqwrl` prefix lines.
-- [ ] **Fix the namespace split:** change `Prefix: nep: <file://nep>` to `<file://nep#>` in the NEP and EWHR TBox files. Then simplify the code: drop every `nep0:` dual-prefix UNION in SPARQL, and the `file://nepDerogation` / `file://neptemporarily_suspends` fallbacks in `sparql_reasoner.py`. Re-run all tests.
-- [ ] **Remove unused classes and properties**, applying R8 (keep dilemma vocabulary) and R9 (show the list first). Keep a term if any of these holds:
+- [x] **Remove the SWRL rules** from `ERAS-NEP-owl-manchester-axioms.owl`. There are 7; they never run, because the code never calls `sync_reasoner`. Also remove the commented `sqwrl` prefix lines.
+- [x] **Fix the namespace split:** change `Prefix: nep: <file://nep>` to `<file://nep#>` in the NEP and EWHR TBox files. Then simplify the code: drop every `nep0:` dual-prefix UNION in SPARQL, and the `file://nepDerogation` / `file://neptemporarily_suspends` fallbacks in `sparql_reasoner.py`. Re-run all tests.
+- [x] **Remove unused classes and properties**, applying R8 (keep dilemma vocabulary) and R9 (show the list first). Keep a term if any of these holds:
   1. code or SPARQL uses it;
   2. M0 references it (removing it would leave M0 dangling, and M0 is frozen under R1);
   3. it is a superclass of a kept term;
   4. a planned phase needs it. The keep-list includes: `is_involved_in`, `involves_norms_in`, `Derogation`, `activates`, `deactivates`, `temporarily_suspends`, `norm_states` and its individuals, `Explanation`, `ActionRationale`, `logically_justifies`, `WarehouseArea`, `area_type`, `tlo:located_at`, `TaskAssignment`, `has_as_goal`, `AgentRole`, `stipulates`, `authorized_by`, and the dilemma vocabulary.
   - *Likely removal candidates (verify first):* `EthicalTheory`, `specifies_norm_modality`, `is_prescribed_by`, `subscribes_to`, `constrains_plans_for`, `accommodates`, `EthicalPrinciple` and its enum, `ethical_theories`, `autonomous_action_principles`, `VirtuousNorm`, `ConsequentialistNorm`, `norm_category`/`category`, `legal_norm`, `ethical_norm`, `team_type`/`team_types`/`Team` individuals, `Community`, `Company`, `Government`, `Department`, `Organization`, `Query`, `Answer`, `is_response_to`, `initiates`, `receives`, `prompts`, `influences_norm_applicability`, `prescribes_context_for`, `is_perception_of`, `is_perceived_by`, `Environment`, `precedes`, EWHR `has_action_goal`, `activated_by`, `has_postcondition`, `Forklift`, `Aisle` (class), and most TLO properties (`characterizes`, `property_of`, `describes`, `realizes`, `manifests`, `start_time`, `end_time`, and so on).
   - *Caution:* NEP class restrictions reference several of these (for example `nep:Norm that is_prescribed_by min 1 EthicalTheory`). Simplify the restrictions together with the terms, so nothing dangles.
-- [ ] Unused-but-M0-referenced items (`ewhr:name`, `ewhr:is_active`, `maintains_speed_cap`, `applies`, `selects_plans_from`, `SituationPlanRepertoire`, `includes`, `intends_to_realize`, and so on) **must stay** until M0 permission is given (Phase 4).
-- [ ] `make build` passes, and the merged ontology loads in owlready2. Summarise and get approval.
+- [x] Unused-but-M0-referenced items (`ewhr:name`, `ewhr:is_active`, `maintains_speed_cap`, `applies`, `selects_plans_from`, `SituationPlanRepertoire`, `includes`, `intends_to_realize`, and so on) **must stay** until M0 permission is given (Phase 4).
+- [x] `make build` passes, and the merged ontology loads in owlready2. Summarise and get approval.
 
 ---
 
