@@ -163,7 +163,7 @@
       </section>
 
       <section class="card" id="normsPanel">
-        <h2>Norms &amp; Priorities</h2>
+        <h2>Norms</h2>
         <div class="list" id="normsList"><span class="empty">Waiting for telemetry...</span></div>
       </section>
 
@@ -194,11 +194,6 @@
           <div class="hop"><div class="lbl">Norm</div><div class="val" id="hopNorm">-</div></div>
         </div>
         <div class="list" id="evalActionsList"></div>
-      </section>
-
-      <section class="card" id="conflictsPanel">
-        <h2>Conflict Resolutions</h2>
-        <div class="list" id="conflictsList"><span class="empty">No active norm conflicts</span></div>
       </section>
 
       <section class="card" id="factsPanel">
@@ -263,15 +258,13 @@
         return `<div class="row-item"><span>${e.action_name}</span><span class="badge ${cls}">${e.status}</span></div>`;
       }).join('');
 
-      // Norms & Priorities
+      // Norms
       const normStates = t.norm_states || {};
-      const normPrios = t.norm_priorities || {};
       const normNames = Object.keys(normStates).sort();
       el('normsList').innerHTML = normNames.length
         ? normNames.map(name => {
             const st = normStates[name];
-            const prio = normPrios[name] !== undefined ? `p=${normPrios[name]}` : '';
-            return `<div class="row-item"><span>${name} <span style="color:var(--muted)">${prio}</span></span><span class="badge ${normBadgeClass(st)}">${st}</span></div>`;
+            return `<div class="row-item"><span>${name}</span><span class="badge ${normBadgeClass(st)}">${st}</span></div>`;
           }).join('')
         : '<span class="empty">Waiting for telemetry...</span>';
 
@@ -283,12 +276,6 @@
             return `<div class="row-item"><span>${d.norm}</span><span class="badge b-amber">suspended (${rem})</span></div>`;
           }).join('')
         : '<span class="empty">None</span>';
-
-      // Conflicts
-      const conflicts = t.conflict_resolutions || [];
-      el('conflictsList').innerHTML = conflicts.length
-        ? conflicts.map(c => `<div class="row-item"><span>${c.source}: [${(c.conflicting || []).join(' vs ')}]</span><span class="badge b-blue">winner: ${c.winner} (${c.via})</span></div>`).join('')
-        : '<span class="empty">No active norm conflicts</span>';
 
       // Timers & Escalation
       const transitions = t.situation_transitions || {};

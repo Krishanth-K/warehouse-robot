@@ -1,5 +1,7 @@
 # Norm Derogation & Priority — Findings, Decisions, and M0 Migration Reminder
 
+> **STATUS (2026-12-09): PARTLY SUPERSEDED.** Runtime priorities (`ewhr:priority`, `/set_norm_priority`, `ensure_norm_priorities_in_world`) and all conflict-resolution code were removed in Phase 1 of [ROADMAP.md](ROADMAP.md) and will be redesigned in Phase 8. The **M0 migration checklist below is NOT approved** and is superseded by ROADMAP rule R1 (M0 is frozen without explicit per-change permission). The derogation parts (`/derogate_norm`, in-memory derogation, reinstatement) are still current.
+
 > **Branch:** `krish`  
 > **Scope:** Runtime & in-memory OWL support for norm derogation (`Phase 3`) and norm priority / conflict resolution (`Phase 4`) in [startover/sparql_reasoner.py](../startover/sparql_reasoner.py) and [startover/ontology_node.py](../startover/ontology_node.py).
 

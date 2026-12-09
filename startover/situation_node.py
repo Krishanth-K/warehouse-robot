@@ -62,10 +62,6 @@ class SituationNode(Node):
         # 4. ROS Publishers
         self.situation_pub = self.create_publisher(String, '/active_situation', 10)
         
-        # Simulated Humans publisher
-        self.humans_pub = self.create_publisher(String, '/humans', 10)
-        self._human_pulse_on = False
-        
         # 5. Timer to publish active situation (e.g. 0.5s frequency)
         self.pub_timer = self.create_timer(0.5, self.determine_and_publish_situation)
         self.get_logger().info("Situation Recogniser Node Initialized.")

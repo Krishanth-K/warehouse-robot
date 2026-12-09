@@ -190,37 +190,37 @@ The owner therefore decided to **remove the dilemma code and reimplement it prop
 Status legend: `[ ]` todo, `[x]` done, `[~]` blocked or needs permission.
 
 ### Phase 1: Code cleanup (no ontology file edits)
-Branch suggestion: `refactor/strip-stale-code`
+Branch: `refactor/strip-stale-code` (**DONE 2026-12-09, awaiting owner approval to merge into `krish`**). Decisions taken: priorities removed; legacy linear-scan path removed; `Engage_Wheel_Brakes` cancels the Nav2 goal.
 
 **1a. Remove dilemma / conflict code (to be reimplemented in Phase 8)**
-- [ ] `sparql_reasoner.py`: remove `_DILEMMA_SPARQL`, `_CONFLICTS_WITH_SPARQL`, `set_norm_conflict`, `_pick_winning_norm`, `resolve_norm_conflicts_sparql`.
-- [ ] `ontology_node.py`: remove `_refresh_conflict_resolutions`, `_suppressed_norms`, `_last_conflict_resolutions`, the "suppressed by higher-priority" block in `_evaluate_and_dispatch`, the suppression checks in `_enforce_active_norms`, and `conflict_resolutions` in telemetry.
-- [ ] **Decision needed at the start of Phase 1:** priorities (`ewhr:priority`, `DEFAULT_NORM_PRIORITIES`, `ensure_norm_priorities_in_world`, `/set_norm_priority`, `norm_priorities` telemetry) **exist only to feed conflict resolution**. *Recommendation:* remove them along with the dilemma code and redesign them in Phase 8 (likely as part of the mitigation principle).
-- [ ] Tests: remove `test_priority_seeding_and_conflict_resolution_sparql`, `test_priority_conflict_resolution_and_derogation_interaction`, and the conflict/priority parts of `test_live_monitors.py`.
-- [ ] UI and monitor: remove the conflicts panel (and the priorities column, if priorities are removed) from `web_ui/index.html` and `scripts/monitor.py`.
+- [x] `sparql_reasoner.py`: remove `_DILEMMA_SPARQL`, `_CONFLICTS_WITH_SPARQL`, `set_norm_conflict`, `_pick_winning_norm`, `resolve_norm_conflicts_sparql`.
+- [x] `ontology_node.py`: remove `_refresh_conflict_resolutions`, `_suppressed_norms`, `_last_conflict_resolutions`, the "suppressed by higher-priority" block in `_evaluate_and_dispatch`, the suppression checks in `_enforce_active_norms`, and `conflict_resolutions` in telemetry.
+- [x] **Decision needed at the start of Phase 1:** priorities (`ewhr:priority`, `DEFAULT_NORM_PRIORITIES`, `ensure_norm_priorities_in_world`, `/set_norm_priority`, `norm_priorities` telemetry) **exist only to feed conflict resolution**. *Recommendation:* remove them along with the dilemma code and redesign them in Phase 8 (likely as part of the mitigation principle).
+- [x] Tests: remove `test_priority_seeding_and_conflict_resolution_sparql`, `test_priority_conflict_resolution_and_derogation_interaction`, and the conflict/priority parts of `test_live_monitors.py`.
+- [x] UI and monitor: remove the conflicts panel (and the priorities column, if priorities are removed) from `web_ui/index.html` and `scripts/monitor.py`.
 
 **1b. Fix the zero-Twist race on `/cmd_vel_nav`**
-- [ ] `dispatch_calculate_new_trajectory`: stop publishing `Twist()`. Only cancel the active Nav2 goal (the veto already blocks motion).
-- [ ] `dispatch_engage_brakes`: stop publishing `Twist()`. Cancel the active goal, or use the veto for the duration, and decide which. *Recommendation:* cancel the goal; the robot is meant to be stationary at the shelf anyway.
-- [ ] Remove `self.cmd_vel_pub` (it has no other users).
+- [x] `dispatch_calculate_new_trajectory`: stop publishing `Twist()`. Only cancel the active Nav2 goal (the veto already blocks motion).
+- [x] `dispatch_engage_brakes`: stop publishing `Twist()`. Cancel the active goal, or use the veto for the duration, and decide which. *Recommendation:* cancel the goal; the robot is meant to be stationary at the shelf anyway.
+- [x] Remove `self.cmd_vel_pub` (it has no other users).
 
 **1c. Remove the human-proximity/restricted-zone timeout transition (keep a stub)** (see §1.3)
-- [ ] Replace Branch B in `_apply_situation_transitions` with a stub that logs a debug message once and does nothing.
-- [ ] Remove or replace `test_escalated_restricted_zone_triggers_veto`.
-- [ ] Keep the telemetry for `situation_transitions` and `last_escalation` (the fact-driven chain still uses them).
+- [x] Replace Branch B in `_apply_situation_transitions` with a stub that logs a debug message once and does nothing.
+- [x] Remove or replace `test_escalated_restricted_zone_triggers_veto`.
+- [x] Keep the telemetry for `situation_transitions` and `last_escalation` (the fact-driven chain still uses them).
 
 **1d. Remove dead code**
-- [ ] `situation_node.py`: `humans_pub`, `_human_pulse_on` (never used).
-- [ ] `ontology_node.py`: `nav_waypoints` (never filled; only popped or cleared) and the `waypoints_remaining` telemetry; `reset_speed_limit()` (never called).
-- [ ] `dispatch_set_speed_limit` publishes 0.5 m/s directly, which contradicts the norm-driven enforcement in `_enforce_active_norms`. Make it a no-op that returns `SYNC_SUCCESS`, so enforcement stays the single source of the speed cap.
-- [ ] **Confirm with the owner:** remove the legacy linear-scan path (`use_sparql=False`, `_resolve_agent_actions`, `_resolve_plan_action`, `_resolve_agent_plan`, `_verify_norm`, and the differential test). The SPARQL path replaced it (see `docs/sparql_reasoner_decisions.md`). *Recommendation:* remove it.
-- [ ] Update `docs/sparql_reasoner_decisions.md` and `docs/norm_derogation_priority_decisions.md`. Mark their M0 migration checklist as **superseded by R1**.
+- [x] `situation_node.py`: `humans_pub`, `_human_pulse_on` (never used).
+- [x] `ontology_node.py`: `nav_waypoints` (never filled; only popped or cleared) and the `waypoints_remaining` telemetry; `reset_speed_limit()` (never called).
+- [x] `dispatch_set_speed_limit` publishes 0.5 m/s directly, which contradicts the norm-driven enforcement in `_enforce_active_norms`. Make it a no-op that returns `SYNC_SUCCESS`, so enforcement stays the single source of the speed cap.
+- [x] **Confirm with the owner:** remove the legacy linear-scan path (`use_sparql=False`, `_resolve_agent_actions`, `_resolve_plan_action`, `_resolve_agent_plan`, `_verify_norm`, and the differential test). The SPARQL path replaced it (see `docs/sparql_reasoner_decisions.md`). *Recommendation:* remove it.
+- [x] Update `docs/sparql_reasoner_decisions.md` and `docs/norm_derogation_priority_decisions.md`. Mark their M0 migration checklist as **superseded by R1**.
 
 **1e. Config**
-- [ ] `config/robot_coords.yaml`: remove the `humans:` list and `human_proximity_threshold_m`.
+- [x] `config/robot_coords.yaml`: remove the `humans:` list and `human_proximity_threshold_m`.
 
 **Keep:** derogation code (`/derogate_norm`, `resolve_action_derogations_sparql`, `record_in_memory_derogation`, reinstatement) and the `/set_norm_state` topic.
-- [ ] `make build` passes. Summarise and get approval.
+- [x] `make build` passes. Summarise and get approval.
 
 ---
 

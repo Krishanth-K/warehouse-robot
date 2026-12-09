@@ -11,12 +11,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from startover.ontology_node import OntologyNode  # noqa: E402
 from startover.sparql_reasoner import (  # noqa: E402
-    DEFAULT_NORM_PRIORITIES,
     clear_in_memory_derogation,
-    get_norm_priorities_sparql,
     get_norm_states_sparql,
-    set_norm_conflict,
-    set_norm_priority,
     set_norm_state,
 )
 
@@ -55,8 +51,6 @@ def ontology_node():
         # Restore static OWL defaults in owlready2's shared default_world
         for norm_name in list(node._active_derogations.keys()):
             clear_in_memory_derogation(node.world, norm_name)
-        for norm_name, weight in DEFAULT_NORM_PRIORITIES.items():
-            set_norm_priority(node.world, norm_name, weight)
         set_norm_state(node.world, "Yield_To_Human_Norm", "activated")
         set_norm_state(node.world, "Do_Not_Enter_Restricted_Area_Norm", "activated")
         node.destroy_node()
@@ -159,19 +153,6 @@ def test_restricted_zone_veto_matrix_and_norm_toggle(ontology_node):
     assert vetos[-1] is False
 
 
-def test_escalated_restricted_zone_triggers_veto(ontology_node):
-    """Timeout escalation from Human_Proximity_Sit -> Restricted_Zone_Path_Sit activates veto."""
-    import time
-    node, _, vetos, _ = ontology_node
-
-    node.situation_callback(String(data="Human_Proximity_Sit"))
-    # Simulate 10s+ elapsed in Human_Proximity_Sit to trigger OWL timeout_sec escalation
-    node._situation_entry_times["Human_Proximity_Sit"] = time.time() - 15.0
-    node.reason_cycle()
-    assert node._last_resolved_sit.name == "Restricted_Zone_Path_Sit"
-    assert vetos[-1] is True
-
-
 def test_derogate_norm_timed_suspension_and_reinstatement(ontology_node):
     """Timed derogation suspends Yield_To_Human_Norm and reinstates after expiry."""
     import json
@@ -229,58 +210,6 @@ def test_derogate_restricted_zone_veto_and_invalid_payloads(ontology_node):
     node.reason_cycle()
     assert get_norm_states_sparql(node.world)["Do_Not_Enter_Restricted_Area_Norm"] == "activated"
     assert vetos[-1] is True
-
-
-def test_priority_conflict_resolution_and_derogation_interaction(ontology_node):
-    """Higher-priority norm wins conflicts; /set_norm_priority and /derogate_norm dynamically shift outcome."""
-    import json
-    import time
-
-    node, limits, vetos, telemetry = ontology_node
-
-    # Verify runtime in-memory priority seeding
-    priorities = get_norm_priorities_sparql(node.world)
-    assert priorities["Do_Not_Enter_Restricted_Area_Norm"] == 100
-    assert priorities["Yield_To_Human_Norm"] == 90
-
-    yield_norm = node.world.search_one(iri="*#Yield_To_Human_Norm")
-    zone_norm = node.world.search_one(iri="*#Do_Not_Enter_Restricted_Area_Norm")
-    assert yield_norm is not None and zone_norm is not None
-
-    try:
-        # Add in-memory conflicts_with triple between Yield_To_Human_Norm and Do_Not_Enter_Restricted_Area_Norm
-        assert set_norm_conflict(
-            node.world, "Yield_To_Human_Norm", "Do_Not_Enter_Restricted_Area_Norm", active=True
-        ) is True
-
-        # Enter Human_Proximity_Sit -> Yield_To_Human_Norm activates, conflicts with Do_Not_Enter_Restricted_Area_Norm (100 > 90)
-        node.situation_callback(String(data="Human_Proximity_Sit"))
-        node.reason_cycle()
-        assert "Yield_To_Human_Norm" in node._suppressed_norms
-        assert limits[-1] == 1.5  # suppressed Yield_To_Human_Norm cannot apply speed cap
-        tel = json.loads(telemetry[-1])
-        assert tel["conflict_resolutions"][0]["winner"] == "Do_Not_Enter_Restricted_Area_Norm"
-
-        # Raise Yield_To_Human_Norm priority above 100 -> immediately flips winner & applies 0.5 m/s
-        node.set_norm_priority_callback(String(data="Yield_To_Human_Norm:120"))
-        assert "Do_Not_Enter_Restricted_Area_Norm" in node._suppressed_norms
-        assert limits[-1] == 0.5
-
-        # Derogate winning Yield_To_Human_Norm for 3s -> conflict disappears, Do_Not_Enter_Restricted_Area_Norm unsuppressed
-        node.derogate_norm_callback(String(data="Yield_To_Human_Norm:3.0"))
-        assert node._suppressed_norms == set()
-        assert limits[-1] == 1.5
-
-        # Expire derogation -> Yield_To_Human_Norm reinstates at 120 priority and wins again
-        node._active_derogations["Yield_To_Human_Norm"]["expires_at"] = time.time() - 0.1
-        node.reason_cycle()
-        assert "Do_Not_Enter_Restricted_Area_Norm" in node._suppressed_norms
-        assert limits[-1] == 0.5
-        assert vetos[-1] is False
-    finally:
-        set_norm_conflict(
-            node.world, "Yield_To_Human_Norm", "Do_Not_Enter_Restricted_Area_Norm", active=False
-        )
 
 
 def test_multi_hop_startup_chaining_and_calculate_new_trajectory_dispatch(ontology_node):

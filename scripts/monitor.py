@@ -80,20 +80,17 @@ def build_dashboard(state: dict, connected: bool = True, uri: str = "ws://localh
     robot_tbl.add_row("nav", Text.from_markup(nav_markup))
     root["robot"].update(Panel(robot_tbl, title="Robot", border_style="red" if veto else "blue"))
 
-    # Norms, priorities & derogations panel
+    # Norms & derogations panel
     norm_states = telemetry.get("norm_states") or {}
-    norm_prios = telemetry.get("norm_priorities") or {}
     derog_map = {d["norm"]: d for d in (telemetry.get("active_derogations") or []) if "norm" in d}
 
     norms_tbl = Table(show_header=True, header_style="bold dim", expand=True, box=None)
     norms_tbl.add_column("Norm", overflow="fold")
-    norms_tbl.add_column("P", justify="right", width=4)
     norms_tbl.add_column("State", justify="right")
 
     if norm_states:
         for norm_name in sorted(norm_states):
             st = str(norm_states[norm_name])
-            prio = str(norm_prios.get(norm_name, "-"))
             if "activated" in st.lower():
                 st_cell = "[green]✓ activated[/]"
             elif "suspended" in st.lower():
@@ -104,10 +101,10 @@ def build_dashboard(state: dict, connected: bool = True, uri: str = "ws://localh
                     st_cell = "[red]✗ suspended[/]"
             else:
                 st_cell = f"[dim]{st}[/]"
-            norms_tbl.add_row(norm_name, prio, Text.from_markup(st_cell))
+            norms_tbl.add_row(norm_name, Text.from_markup(st_cell))
     else:
-        norms_tbl.add_row("[dim]Waiting for telemetry...[/]", "", "")
-    root["norms"].update(Panel(norms_tbl, title="Norms & Priorities", border_style="magenta"))
+        norms_tbl.add_row("[dim]Waiting for telemetry...[/]", "")
+    root["norms"].update(Panel(norms_tbl, title="Norms", border_style="magenta"))
 
     # Active decision chain panel
     actions = chain.get("agent_actions") or []
@@ -158,19 +155,10 @@ def build_dashboard(state: dict, connected: bool = True, uri: str = "ws://localh
         Panel(Text.from_markup("\n".join(info_lines)), title="Facts & Escalation", border_style="yellow")
     )
 
-    # Footer: conflicts + narrative
-    conflicts = telemetry.get("conflict_resolutions") or []
-    conflict_line = (
-        " | ".join(
-            f"{c.get('source')}: winner={c.get('winner')} suppressed={c.get('suppressed')} ({c.get('via')})"
-            for c in conflicts
-        )
-        if conflicts
-        else "[dim]No active norm conflicts[/]"
-    )
+    # Footer: narrative
     narrative = telemetry.get("narrative") or "Waiting for ontology_node telemetry..."
-    footer_text = Text.from_markup(f"[bold]Conflicts:[/] {conflict_line}\n[bold]Narrative:[/] {narrative}")
-    root["footer"].update(Panel(footer_text, title="Conflicts & Narrative", border_style="white"))
+    footer_text = Text.from_markup(f"[bold]Narrative:[/] {narrative}")
+    root["footer"].update(Panel(footer_text, title="Narrative", border_style="white"))
 
     return root
 
