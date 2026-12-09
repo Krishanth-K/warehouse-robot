@@ -87,6 +87,8 @@ def test_obstacle_is_not_a_human_and_overlays_are_listed(node):
 def test_sim_events_and_telemetry_facts(node):
     node.sim_event_callback(String(data="maintenance_start"))
     assert node.maintenance_active is True
+    node.determine_and_publish_situation()
+    assert "Maintenance_In_Progress_Sit" in node.published["list"][-1]
     node.sim_event_callback(String(data="maintenance_end"))
     assert node.maintenance_active is False
     node.sim_event_callback(String(data="bogus"))  # ignored, no crash

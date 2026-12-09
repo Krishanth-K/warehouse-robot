@@ -24,11 +24,21 @@ ros2 topic pub --once /sim_events std_msgs/msg/String '{data: human_appears}'
 ```
 
 `human_appears`, `human_leaves` toggle `Human_Proximity_Sit`. `maintenance_start`,
-`maintenance_end` are tracked but **not yet published as a situation**, because
-`Maintenance_In_Progress_Sit` does not exist in the ontology (needs an M0/TBox
-change, see ROADMAP Phase 4). Unknown events are logged and ignored.
+`maintenance_end` toggle `Maintenance_In_Progress_Sit`. That situation is **not in
+M0**: `ontology_node` creates it in memory at runtime (`RUNTIME_SITUATIONS` /
+`ensure_runtime_situation` in `sparql_reasoner.py`), so no ontology file is edited
+(ROADMAP R1). It has no actions yet; norm links come in Phase 6 and a permanent
+M0 individual in Phase 4. Unknown events are logged and ignored.
 
-## Mission situation rules (`mission_situation()`)
+## Mission situation rules
+
+**Where the conditions are written:** in code, `mission_situation()` and
+`determine_and_publish_situation()` in `startover/situation_node.py`, and in the
+table below. They are not in the ontology (moving them there is ROADMAP Phase 5).
+The distance threshold is `proximity_threshold_m` and the coordinates are in
+`config/robot_coords.yaml`; the 2 s dwell is `drop_dwell_sec` in `situation_node.py`.
+
+`mission_situation()`:
 
 Evaluated top to bottom, first match wins. "Near" means within
 `proximity_threshold_m` (`config/robot_coords.yaml`) of the point.
@@ -42,8 +52,9 @@ Evaluated top to bottom, first match wins. "Near" means within
 | 5 | near shelf | `Box_Lift_Ready_Sit` |
 | 6 | otherwise (healthy, heading to shelf) | `At_Base_Station_Sit` |
 
-Overlays appended after the mission situation: `Human_Proximity_Sit` (human flag)
-and `Restricted_Zone_Path_Sit` (plan crosses polygon).
+Overlays appended after the mission situation: `Human_Proximity_Sit` (human flag),
+`Maintenance_In_Progress_Sit` (maintenance flag) and `Restricted_Zone_Path_Sit`
+(plan crosses polygon).
 
 The old rule "any obstacle within 0.8 m = `Human_Proximity_Sit`" and the LiDAR
 subscription were removed: obstacle avoidance belongs to Nav2 and the

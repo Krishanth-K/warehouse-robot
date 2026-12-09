@@ -19,6 +19,7 @@ from startover.load_ontology import load_ewhr_world
 from startover.sparql_reasoner import (
     VALID_NORM_STATES,
     clear_in_memory_derogation,
+    ensure_runtime_situation,
     get_norm_states_sparql,
     record_in_memory_derogation,
     resolve_action_derogations_sparql,
@@ -476,6 +477,9 @@ class OntologyNode(Node):
         seen = set()
         for sit_name in self._raw_situation_names():
             sits = self.world.search(iri=f"*{sit_name}")
+            if not sits:
+                runtime_sit = ensure_runtime_situation(self.world, sit_name)
+                sits = [runtime_sit] if runtime_sit is not None else []
             if not sits:
                 self.get_logger().warn(f"Situation {sit_name} not found in ontology.")
                 continue

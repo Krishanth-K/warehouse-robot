@@ -225,7 +225,7 @@ Branch: `refactor/strip-stale-code` (**DONE 2026-12-09, awaiting owner approval 
 ---
 
 ### Phase 2: Dummy situation recognizer (`situation_node.py`)
-Branch: `feature/dummy-situation-recognizer` (**DONE 2026-12-10**; see [situation_recognizer.md](situation_recognizer.md)). Decisions: `/active_situations` list + `/active_situation` kept; `succeeds` applied per situation; events via `/sim_events` only (no UI buttons or scenario YAML yet; `Maintenance_In_Progress_Sit` is not published until it exists in the ontology).
+Branch: `feature/dummy-situation-recognizer` (**DONE 2026-12-10**; see [situation_recognizer.md](situation_recognizer.md)). Decisions: `/active_situations` list + `/active_situation` kept; `succeeds` applied per situation; events via `/sim_events` only (no UI buttons or scenario YAML yet; `Maintenance_In_Progress_Sit` is created in memory at runtime, since M0 is frozen).
 Goal: a **simple, honest simulation** of a recognizer (R7). It is not a robust perception system.
 
 - [x] Remove the single-situation `if/elif` priority chain. The recognizer publishes **all** situations that currently hold.
