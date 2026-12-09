@@ -1,5 +1,7 @@
 # Ontology-Governed Warehouse Robot: Roadmap & Task File
 
+> **Working base:** `krish2` (merge feature branches into it; tag `phase-2-complete` marks Phases 1 and 2).
+>
 > **Purpose:** This is the single source of truth for the cleanup and the planned features.
 > It collects the owner's instructions, the decisions made so far, the open questions and the
 > explanations, with tasks split into phases with checkboxes.
@@ -25,6 +27,9 @@
 | R8 | **Keep the dilemma-related ontology vocabulary in the TBox** (`EthicalDilemma`, `caused_by`, `conflicts_with`, `DilemmaMitigationPrinciple`, `ranks_preferred_norm`, `dilemma_mitigation_principles`). Remove only the dilemma **code**. It will be properly reimplemented (Phase 8). |
 | R9 | "Remove unused" means unused **now and not needed by a planned phase** in this file. Before deleting ontology terms, show the owner the exact removal list. |
 | R10 | `EWHR_integrated_new.owl` is generated (gitignored). Never hand-edit it. Edit the sources and run `make ontology`. |
+| R11 | **Owner grant, 2026-12-10:** the owner gave full control to edit any file, including M0, *provided the edit follows this roadmap*. That supersedes the per-change permission in R1/R2 for roadmap-listed work only. Anything not in this roadmap still needs asking. M0 edits must be small, listed in the commit message, and keep M0 loadable (`make build`). |
+| R12 | **Autonomy limits:** no destructive commands (no `killall`, no `git reset --hard`, no force-push, no deleting untracked work; stop processes by exact PID/full command line). Commit to feature branches, merge into `krish2` (the working base, *not* `main`) once `make build` and the sim check pass. Never push or merge into `main` without being asked. Check `date` at every checkpoint; the owner's deadline is **04:00 IST on 2026-12-10** (they may set an earlier stop, for example 02:30). Commit often so a cut-off never loses work. |
+| R13 | Do not leave background monitors or sim processes running after a check. |
 
 ---
 
@@ -347,3 +352,51 @@ Depends on Phase 4 permission (`is_involved_in`).
 | `Transport_To_Shelf_Plan` has no norm | M0 | Phase 4 |
 | Derogation `activates` path never fires (no M0 individuals); `deactivates` unused | M0 / code | Phase 7 |
 | `PR2_001.recognizes` written but never read | `ontology_node.py` | Keep (semantically correct); revisit in Phase 5 |
+
+---
+
+## 5. Added 2026-12-10 (owner's extra requirements)
+
+Execution order suggestion: 3, 4 (M0 changes, now permitted by R11), 5 (decide from
+[situation_recognition_options.md](situation_recognition_options.md)), 6, 7, 8, 9,
+then 11 to 16, with Phase 10 / 14 (real robot) prepared as tooling and a runbook.
+Overall goal: the code uses enough of the ontology for a **research demonstration**,
+on the simulation *and* on the real TurtleBot3 Burger.
+
+### Phase 11: Demo scenarios (brainstormed: [demo_scenarios.md](demo_scenarios.md))
+- [ ] Scenario runner: a timed scenario YAML plus `/sim_events` (events: `human_appears/leaves`, `maintenance_start/end`, `aisle_a_blocked`, `urgent_order`, `supervisor_override`, `ask_why`).
+- [ ] Two-path world: common Aisle A, restricted Aisle B through the maintenance zone (`worlds/`, map, `WarehouseArea` individuals).
+- [ ] Implement S1 (Prohibition and keepout), S2 (emergency Derogation, headline), S3 (dilemma), S4 (Obligation fulfilled/violated), S5 (unauthorised task refused), S6 (explanation), each with a test and a sim run.
+- [ ] Web UI: read-only status plus a small, separate "demo controls" panel (buttons posting `/sim_events`); update the READ-ONLY test accordingly.
+
+### Phase 12: Situation recognizer redesign ([situation_recognition_options.md](situation_recognition_options.md))
+- [ ] Decision recorded: hybrid (pose zones from `WarehouseArea`, one event interface, optional AprilTag markers, LiDAR only for Nav2/e-stop/obstacle events, ML out of scope).
+- [ ] Move zone and point coordinates from `robot_coords.yaml` into `WarehouseArea` individuals (M0, R11); read them via SPARQL.
+- [ ] Pluggable sources behind one message format; sim and real differ only in which are enabled.
+- [ ] Optional: AprilTag/ArUco detector node publishing the same events.
+- [ ] Resolve the Phase 5 open questions in code and docs.
+
+### Phase 13: Layering and architecture ([architecture.md](architecture.md))
+- [ ] Separate the robot-control adapters from `ontology_node` (for example `startover/robot_interface.py`: navigate, cancel, set speed cap, veto, hold), so the ontology layer has no Nav2 details and the real robot only swaps the adapter/driver.
+- [ ] Keep `dispatch_table` as the action-name to adapter binding; document each action's definition (M0) and implementation.
+
+### Phase 14: Real-robot toolchain
+- [ ] Real-LiDAR mapping: `make real-bringup`, `make real-slam`, `make real-map-save`, and a script that turns the saved map plus a drawn polygon into the keepout mask and `WarehouseArea` coordinates.
+- [ ] Config profiles `sim` and `real` (`use_sim_time`, topics, speeds, marker/button sources); `make real-nav`, `make real-demo`.
+- [ ] `docs/real_robot_runbook.md`: network/domain setup, mapping, calibration of coordinates, launching, running S1 to S6, safety checklist.
+- [ ] Replace the unsafe `make clean-sim` (`killall -9 python3`) with a targeted cleanup script that only stops this project's processes.
+
+### Phase 15: More ontology usage (beyond Derogation and Dilemma)
+- [ ] Norm lifecycle states (`activated`, `fulfilled`, `violated`, `suspended`, `expired`, `not_applicable`) driven by situations and facts (Phase 6).
+- [ ] Deontic types with real effect: Prohibition (keepout/veto), Obligation (speed cap), Permission (allow dispatch).
+- [ ] `TaskAssignment` / `has_as_goal`: the mission goal comes from the ontology (shelf, line) instead of hardcoded coordinates.
+- [ ] `AgentRole` / `authorized_by` / `stipulates`: who may authorise a Derogation (supervisor role).
+- [ ] `SituationPlanRepertoire` / `includes` / `selects_plans_from`: top-down plan selection alongside the current bottom-up route.
+- [ ] `Explanation` / `ActionRationale` for every decision (Phase 9), on `/ontology/explanation`, in the UI and the monitor.
+
+### Phase 16: Improvements and bug fixes
+- [ ] `/speed_limit` carries two types (`std_msgs/Float32` and `nav2_msgs/SpeedLimit`): use the Nav2 type (Phase 6) and keep the filter consistent.
+- [ ] Avoid the one-second goal resend loop while Nav2 is inactive; wait for the lifecycle to be active.
+- [ ] Startup ordering: launch Nav2 only after the sim clock/TF are up (documented race).
+- [ ] Remove the stale in-code coordinate defaults that disagree with `robot_coords.yaml`.
+- [ ] Final pass: README/docs, `make build` green, full sim run of every scenario, tag the result.
