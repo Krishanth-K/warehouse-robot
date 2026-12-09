@@ -502,6 +502,7 @@ class OntologyNode(Node):
                 key = (active_sit.name, action.name, "unauthorized")
                 if key not in self._explained_blocks:
                     self._explained_blocks.add(key)
+                    self.get_logger().warn(f"[ONTO-AUTH] Blocking {action.name}: {why}")
                     self._explain("blocked", blocked_sentence(active_sit.name, action.name, plan.name, norm_names, self.norm_specs, states, why=why), plan_action)
                     self.robot_if.request(f"Authorization required: {why}.")
                 self.publish_telemetry(stage=5, situation=active_sit, active_actions=active_actions, plan_action=plan_action, plan=plan, norm=first_norm, norm_ok=False, narrative=why)

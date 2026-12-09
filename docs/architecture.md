@@ -1,12 +1,19 @@
 # Architecture: three layers
 
+> Updated 2026-12-10 (Phase 13): Layer 2 talks to Layer 3 only through
+> `robot_interface.py`. Ontology terms per layer: [ontology_usage.md](ontology_usage.md).
+
 ```
  LAYER 1  Situation recognition      startover/situation_node.py
             |  /active_situations (JSON list), /active_situation
             v
  LAYER 2  Ontology usage             startover/ontology_node.py + sparql_reasoner.py
+            |  + world_model.py (SPARQL views: geometry, norms, derogations, dilemmas)
+            |  + norm_lifecycle.py (generic nep:state rule) + explanation.py
             |  + ontology/*.owl      (situations, actions, plans, norms, derogations)
-            |  NavigateToPose goals, /speed_limit, /ontology_veto
+            |  via startover/robot_interface.py (the only Nav2-aware module):
+            |  NavigateToPose goals, /speed_limit (nav2_msgs/SpeedLimit),
+            |  /ontology_veto, keepout_filter/toggle_filter, /ontology/requests
             v
  LAYER 3  Robot control              Nav2 + startover/cmd_vel_filter_node.py + base driver
             |  /cmd_vel

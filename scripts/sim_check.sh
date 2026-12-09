@@ -39,6 +39,6 @@ now=$(( $(date +%s) - START )); [ "$DUR" -gt "$now" ] && sleep $(( DUR - now ))
 echo "=== sim_check summary (${DUR}s, nav=$NAV) logs: $LOG_DIR ==="
 echo "tracebacks: $(grep -a -c 'Traceback\|process has died' "$SIM_LOG")  nav errors: $(grep -a -c '\[ERROR\]' "$NAV_LOG" 2>/dev/null)  explanations: $(grep -a -c 'ONTO-EXPLAIN' "$SIM_LOG")"
 grep -a -o '\[ontology_node\]: .*' "$SIM_LOG" | sed 's/\x1b\[[0-9;]*m//g' \
-  | grep -E 'Fact=|ONTO-NORM|ONTO-DEROGATE|ONTO-VETO|ONTO-DILEMMA|ONTO-ESCALATE|ONTO-KEEPOUT|ONTO-ENFORCE|ONTO-WHY|Navigation goal|Situation=|Dispatched Nav2|blocked|Blocking' \
+  | grep -E 'Fact=|ONTO-NORM|ONTO-DEROGATE|ONTO-VETO|ONTO-DILEMMA|ONTO-ESCALATE|ONTO-KEEPOUT|ONTO-ENFORCE|ONTO-WHY|ONTO-AUTH|Navigation goal|Situation=|Dispatched Nav2|blocked|Blocking' \
   | sed -E 's/\[ontology_node\]: //' | awk '!seen[$0]++' | cut -c1-170 | tail -${SUMMARY_LINES:-40}
 grep -a -A12 'Traceback' "$SIM_LOG" | head -30
