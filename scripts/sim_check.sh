@@ -13,7 +13,7 @@ mkdir -p "$LOG_DIR"; SIM_LOG="$LOG_DIR/sim.log"; NAV_LOG="$LOG_DIR/nav.log"
 trap 'bash "$PKG_DIR/scripts/stop_sim.sh" >/dev/null' EXIT
 bash "$PKG_DIR/scripts/stop_sim.sh" >/dev/null
 # shellcheck disable=SC1091
-source "$WS/install/setup.bash"
+set +u; source "$WS/install/setup.bash"; set -u
 WORLD="$WS/install/startover/share/startover/worlds/${WORLD:-warehouse.world}"
 setsid ros2 launch startover launch_sim.launch.py world:="$WORLD" headless:=true >"$SIM_LOG" 2>&1 &
 START=$(date +%s)
