@@ -52,9 +52,12 @@ ObjectProperty: nep:caused_by
 		Domain: nep:EthicalDilemma
 		Range:  nep:Norm
 
+# Range fixed 2026-12-10 (ROADMAP Phase 8): the principle ranks a *Norm* first,
+# it was declared as EthicalDilemma. The dilemma a principle resolves is linked
+# with ewhr:resolves_dilemma.
 ObjectProperty: nep:ranks_preferred_norm
 		Domain: nep:DilemmaMitigationPrinciple
-		Range:  nep:EthicalDilemma 
+		Range:  nep:Norm
 		
 ObjectProperty: nep:recognizes
 		Domain: nep:Agent
