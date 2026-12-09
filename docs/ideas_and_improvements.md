@@ -6,7 +6,10 @@ team. ✅ = implemented in this pass.
 
 ## A. Research value: what makes this a stronger paper/demo
 
-1. **Norm-compliance metrics per run (S, high).** Log every lifecycle transition
+1. ✅ **Norm-compliance metrics per run (S, high).** *Done:* every explanation is
+   appended to `~/.ros/ewhr_runs/run_<time>.jsonl`; `make metrics` (scripts/run_metrics.py)
+   prints per-norm outcomes, blocked actions, derogations and dilemmas, over one or many runs.
+   Original idea: Log every lifecycle transition
    (`[ONTO-NORM]`) with timestamps into a CSV/JSONL and compute: episodes per norm,
    % fulfilled / violated / expired, time spent suspended, number of blocked
    actions, dilemma durations. That is the table a paper needs ("over 20 runs, 0
@@ -28,10 +31,13 @@ team. ✅ = implemented in this pass.
    contrastive variant ("I took Aisle A *instead of* Aisle B because …") would be
    publishable. Contrastive explanations need the alternative plan: Nav2's
    `ComputePathToPose` for both aisles gives the path lengths.
-5. **Formal check of the ABox (S, medium).** Run HermiT once in CI
+5. ✅ **Formal check of the ABox (S, medium).** *Done:* `test/test_ontology_model.py`
+   runs HermiT (0.6 s) in an isolated World. Run HermiT once in CI
    (`owlready2.sync_reasoner`) to catch inconsistencies after M0 edits (e.g. a
    Derogation that suspends a non-Norm). Not at runtime; just a test.
-6. **SHACL shapes for M0 (M, medium).** "Every Norm has a deontic type and at
+6. ✅ (partly) **SHACL shapes for M0 (M, medium).** *Done as SPARQL lint tests* in
+   `test/test_ontology_model.py` (norm completeness, derogations, dilemmas, every
+   repertoire plan satisfies a norm); pySHACL stays an option. "Every Norm has a deontic type and at
    least one `is_involved_in`", "every Derogation has `temporarily_suspends` and
    `max_duration_sec`", "every AgentAction in the repertoire has a dispatch entry".
    pySHACL runs as a pytest. Catches the class of bugs found in the audit
@@ -50,7 +56,8 @@ team. ✅ = implemented in this pass.
     Add small nodes that publish the same strings: AprilTag "human badge" → 
     `human_appears/leaves`; a USB button → `emergency_override:Supervisor_A`; a
     web form for `urgent_order`. The recognizer does not change.
-11. **Persist the live graph (S).** On shutdown, save the runtime ABox (states,
+11. ✅ **Persist the live graph (S).** *Done:* on shutdown ontology_node saves
+    `~/.ros/ewhr_runs/run_<time>.owl` (states, facts, nep:Explanation individuals). On shutdown, save the runtime ABox (states,
     facts, explanations) to `~/.ros/ewhr_run_<time>.owl`. Reopen it in Protégé to
     inspect exactly what the robot believed. Cheap and great for debugging and
     for the paper's figures.

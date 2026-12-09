@@ -4,6 +4,7 @@ derogations, dilemmas and explanations in OntologyNode."""
 import json
 import os
 import sys
+import tempfile
 import time
 
 import pytest
@@ -11,6 +12,7 @@ import rclpy
 from std_msgs.msg import String
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ.setdefault("EWHR_RUN_LOG_DIR", os.path.join(tempfile.gettempdir(), "ewhr_runs_test"))
 
 from startover.ontology_node import OntologyNode  # noqa: E402
 from startover.sparql_reasoner import get_norm_states_sparql  # noqa: E402
@@ -355,3 +357,15 @@ def test_plan_outside_the_repertoire_is_not_dispatched(ontology_node):
     sits(node, "At_Base_Station_Sit")
     node.reason_cycle()
     assert "not in the plan repertoire" in node.explanations.latest({"blocked"})["text"]
+
+
+def test_exit_without_active_derogation_is_a_noop_and_run_log_written(ontology_node):
+    node, _, _, _ = ontology_node
+    sits(node, "At_Base_Station_Sit", "Urgent_Order_Sit", "Zone_Exited_Sit")
+    node.reason_cycle()
+    assert "Zone_Exited_Fact" not in node.asserted_facts  # nothing to deactivate
+    path = node.save_run()
+    assert path and os.path.exists(path)
+    with open(path.replace(".owl", ".jsonl")) as f:
+        lines = [json.loads(line) for line in f]
+    assert any(e["kind"] == "norm" for e in lines)

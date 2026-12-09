@@ -11,7 +11,8 @@ try:
 except ImportError:
     get_package_share_directory = None
 
-def load_ewhr_world():
+def load_ewhr_world(world=None):
+    """Load the integrated EWHR ontology into `world` (default: owlready2.default_world)."""
     # 1. Find ontology directory
     pkg_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     onto_dir = os.path.join(pkg_dir, 'ontology')
@@ -34,7 +35,8 @@ def load_ewhr_world():
     try:
         if os.path.exists(integrated_file):
             # Load the single merged RDF/XML file
-            w = get_ontology(f"file://{integrated_file}").load()
+            target = world if world is not None else default_world
+            target.get_ontology(f"file://{integrated_file}").load()
             print("[load_ontology] Successfully loaded EWHR_integrated_new.owl (RDF/XML).")
         else:
             raise FileNotFoundError(f"Missing {integrated_file}. Please run 'make ontology'.")
@@ -42,4 +44,4 @@ def load_ewhr_world():
         print(f"[load_ontology] Error loading ontology: {e}")
         raise e
 
-    return default_world
+    return world if world is not None else default_world
