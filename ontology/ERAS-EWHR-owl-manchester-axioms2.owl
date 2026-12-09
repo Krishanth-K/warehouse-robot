@@ -6,7 +6,7 @@ Prefix: xml:  <http://www.w3.org/XML/1998/namespace>
 Prefix: xsd:  <http://www.w3.org/2001/XMLSchema#>
 
 Prefix: tlo:  <file://tlo#>
-Prefix: nep:  <file://nep>
+Prefix: nep:  <file://nep#>
 Prefix: ewhr: <file://ewhr#>
 
 Ontology: <http://example.org/robotics/eras-ewhr-owl-manchester-axioms2>
@@ -41,7 +41,6 @@ Class: ewhr:Warehouse	    SubClassOf: tlo:Object
 Class: ewhr:Container	    SubClassOf: ewhr:WarehouseObject
 Class: ewhr:Storage	    SubClassOf: ewhr:WarehouseObject
 Class: ewhr:AssemblyLine    SubClassOf: ewhr:WarehouseObject
-Class: ewhr:Forklift	    SubClassOf: ewhr:WarehouseObject
 Class: ewhr:Aisle	    SubClassOf: ewhr:WarehouseObject
 
 Class: ewhr:NormCollection     SubClassOf: tlo:Collective
@@ -103,14 +102,6 @@ DataProperty: ewhr:is_one_shot
 	      Range:  xsd:boolean
 
 
-ObjectProperty: ewhr:has_action_goal
-		Domain:  ewhr:AgentAction
-		Range:	 ewhr:Situation
-
-ObjectProperty: ewhr:activated_by
-		Domain:  ewhr:AgentAction
-		Range:	 tlo:Event
-
 ObjectProperty: ewhr:area_type
 		Domain:  ewhr:WarehouseArea
 		Range:	 ewhr:area_types
@@ -124,10 +115,6 @@ ObjectProperty: ewhr:establishes
 		Range:	 ewhr:Fact
 
 ObjectProperty: ewhr:has_precondition
-		Domain:  ewhr:AgentAction
-		Range:	 ewhr:Situation
-
-ObjectProperty: ewhr:has_postcondition
 		Domain:  ewhr:AgentAction
 		Range:	 ewhr:Situation
 

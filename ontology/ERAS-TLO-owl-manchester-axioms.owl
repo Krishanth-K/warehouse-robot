@@ -4,14 +4,9 @@ Prefix: rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 Prefix: xml:  <http://www.w3.org/XML/1998/namespace>
 Prefix: xsd:  <http://www.w3.org/2001/XMLSchema#>
 
-# is there a way of defining the sqwrl prefix so that the full iri is not required for each rule?
-# Prefix: sqwrl: <http://sqwrl.stanford.edu/ontologies/built-ins/3.4/sqwrl.owl>
-# Prefix: sqwrl: <http://sqwrl.stanford.edu/ontologies/built-ins/3.4/sqwrl.owl#>
-# Prefix: sqwrl: <http://sqwrl.stanford.edu/ontologies/built-ins/3.4/sqwrl.owl#select>
-# Prefix: sqwrl: <http://sqwrl.stanford.edu/ontologies/built-ins/3.4/>
 
 Prefix: tlo: <file://tlo#>
-Prefix: nep: <file://nep>
+Prefix: nep: <file://nep#>
 
 # Ontology: <file://tlo>
 

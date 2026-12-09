@@ -4,14 +4,9 @@ Prefix: rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 Prefix: xml:  <http://www.w3.org/XML/1998/namespace>
 Prefix: xsd:  <http://www.w3.org/2001/XMLSchema#>
 
-# is there a way of defining the sqwrl prefix so that the full iri is not required for each rule?
-# Prefix: sqwrl: <http://sqwrl.stanford.edu/ontologies/built-ins/3.4/sqwrl.owl>
-# Prefix: sqwrl: <http://sqwrl.stanford.edu/ontologies/built-ins/3.4/sqwrl.owl#>
-# Prefix: sqwrl: <http://sqwrl.stanford.edu/ontologies/built-ins/3.4/sqwrl.owl#select>
-# Prefix: sqwrl: <http://sqwrl.stanford.edu/ontologies/built-ins/3.4/>
 
 Prefix: tlo: <file://tlo#>
-Prefix: nep: <file://nep>
+Prefix: nep: <file://nep#>
 
 
 Ontology: <http://example.org/robotics/eras-nep>
@@ -359,59 +354,5 @@ Individual: nep:expired	       Types: nep:norm_states
 Individual: nep:suspended      Types: nep:norm_states
 Individual: nep:not_applicable Types: nep:norm_states
 
-Rule: nep:AgentRole( ?r), nep:Agent( ?a), tlo:enacts( ?a, ?r) -> nep:assigned_to( ?r, ?a)
-
-Rule: nep:Situation( ?s),
-      nep:Agent( ?a),
-      nep:recognizes( ?a, ?s),
-      tlo:AgentCommunication( ?ac),
-      nep:prompts( ?s, ?ac) -> nep:initiates( ?a, ?ac)
-
-Rule: nep:SituationPlanRepertoire( ?r),
-      nep:Situation( ?s), nep:Agent( ?a),
-      nep:features_described_in( ?s, ?r),
-      nep:intends_to_realize( ?a, ?s) -> nep:selects_plans_from( ?a, ?r)
-
-Rule: nep:SituationPlanRepertoire( ?r),
-      nep:Situation( ?s), nep:Agent( ?a),
-      nep:features_described_in( ?s, ?r),
-      nep:recognizes( ?a, ?s) -> nep:selects_plans_from( ?a, ?r)
-
-Rule: nep:Agent( ?a), nep:AgentPlan( ?ap), nep:PlanAction( ?pa),
-      nep:AgentAction( ?ap),
-      nep:Environment( ?e),
-      nep:Situation( ?s),
-      nep:is_perception_of( ?s, ?e),
-      nep:is_perceived_by( ?e, ?a),
-      nep:intends_to_realize( ?a, ?s),
-      nep:contains( ?ap, ?pa),
-      nep:is_implemented_by( ?pa, ?aa),
-      tlo:affects( ?aa, ?e)
-      -> nep:applies( ?a, ?ap), nep:executes( ?a, ?pa)
-
-Rule: nep:Agent( ?a), nep:AgentPlan( ?ap), nep:PlanAction( ?pa),
-      nep:AgentAction( ?ap),
-      nep:Environment( ?e),
-      nep:Situation( ?s),
-      nep:is_perception_of( ?s, ?e),
-      nep:is_perceived_by( ?e, ?a),
-      nep:recognizes( ?a, ?s),
-      nep:contains( ?ap, ?pa),
-      nep:is_implemented_by( ?pa, ?aa),
-      tlo:affects( ?aa, ?e)
-      -> nep:applies( ?a, ?ap), nep:executes( ?a, ?pa)
-
-Rule: nep:Norm( ?n),
-      nep:Derogation( ?d),
-      nep:AgentAction( ?a),
-      nep:activates( ?a, ?d),
-      nep:temporarily_suspends( ?d, ?n)
-      -> nep:state( ?n, nep:suspended)
-
-Rule: nep:Norm( ?n),
-      nep:state( ?n, nep:suspended),
-      nep:Derogation( ?d),
-      nep:AgentAction( ?a),
-      nep:deactivates( ?a, ?d)
-      -> nep:state( ?n, nep:activated)
-
+# SWRL rules removed (2026-12-10, ROADMAP Phase 3): they never ran (no sync_reasoner
+# call); the derogation rule is implemented in Python (ontology_node / sparql_reasoner).
