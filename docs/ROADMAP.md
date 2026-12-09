@@ -400,3 +400,8 @@ on the simulation *and* on the real TurtleBot3 Burger.
 - [ ] Startup ordering: launch Nav2 only after the sim clock/TF are up (documented race).
 - [ ] Remove the stale in-code coordinate defaults that disagree with `robot_coords.yaml`.
 - [ ] Final pass: README/docs, `make build` green, full sim run of every scenario, tag the result.
+
+### Phase 17: Free brainstorm (only after everything above is done)
+If the whole roadmap is finished and time and usage remain, think freely about anything useful to the owner or their team: how the ontology is used, research angles, tooling, tests, documentation, safety, reproducibility. Write the ideas, with reasoning and a rough cost/benefit, to [ideas_and_improvements.md](ideas_and_improvements.md). Implement the cheap, clearly valuable ones; leave the rest as proposals.
+- [ ] `docs/ideas_and_improvements.md` written
+
