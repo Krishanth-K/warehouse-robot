@@ -2,7 +2,8 @@ WORKSPACE_DIR = .
 WORLD ?= warehouse.world
 
 .PHONY: all build ontology sim rviz slam nav clean-sim map-save \
-       log-ontology live-ontology graph-ontology log-mission test-robot-movement
+       log-ontology live-ontology graph-ontology log-mission test-robot-movement \
+       real-map real-map-save real-nav real-stop panel
 
 all: build clean-sim
 	@echo "Launching simulation and RViz with $(WORLD)..."
@@ -50,6 +51,33 @@ test-robot-movement:
 	@pkill -f 'lib/startover/(ontology|cmd_vel_filter)_[n]ode' && echo "Stopped autonomous driving nodes." || echo "No autonomous driving nodes running."
 	@bash -c "source /opt/ros/$${ROS_DISTRO:-jazzy}/setup.bash && python3 scripts/keyboard_drive.py"
 
+# ── Real robot ──────────────────────────────────────────────────────
+# Needs turtlebot3_bringup running on the robot. ROS_DOMAIN_ID must match the
+# robot's (30 in its ~/.bashrc).
+ROBOT_DOMAIN_ID ?= 30
+
+# SLAM + RViz on the laptop. Drive the robot with teleop on the robot itself.
+real-map:
+	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && export ROS_DOMAIN_ID=$(ROBOT_DOMAIN_ID) && \
+		ros2 launch startover real_robot_slam.launch.py"
+
+# Run in a second terminal while real-map is still running.
+real-map-save:
+	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && export ROS_DOMAIN_ID=$(ROBOT_DOMAIN_ID) && \
+		ros2 run nav2_map_server map_saver_cli -f $(WORKSPACE_DIR)/maps/real_map"
+
+# Nav2 on the saved map. In RViz: "2D Pose Estimate" first, then "Nav2 Goal".
+# Stop real-map first: SLAM and AMCL would both publish map -> odom.
+real-nav:
+	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && export ROS_DOMAIN_ID=$(ROBOT_DOMAIN_ID) && \
+		ros2 launch startover real_robot_nav.launch.py map:=$(abspath $(WORKSPACE_DIR))/maps/real_map.yaml"
+
+# Emergency stop: halt Nav2's current goal and send zero velocity.
+real-stop:
+	-@pkill -INT -f "[r]eal_robot_nav.launch.py"
+	@bash -c "source /opt/ros/$${ROS_DISTRO:-jazzy}/setup.bash && export ROS_DOMAIN_ID=$(ROBOT_DOMAIN_ID) && \
+		ros2 topic pub --times 5 --rate 10 /cmd_vel geometry_msgs/msg/Twist '{}' > /dev/null && echo 'Stop sent.'"
+
 # ── Ontology Observability ──────────────────────────────────────────
 
 log-ontology: ontology
@@ -72,3 +100,8 @@ log-mission:
 		echo "No mission log found at ~/.ros/ontology_mission.jsonl"; \
 		echo "Run the ontology node first to generate events."; \
 	fi
+
+# Browser control panel (http://localhost:8080): inject human / zone-path facts,
+# send Nav2 goals. Decisions still come from ontology_node. Needs `make build`.
+panel:
+	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && ros2 run startover control_panel_node"

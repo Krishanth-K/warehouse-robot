@@ -36,7 +36,10 @@ setup(
             'send_goal = startover.send_goal:main',
             'ontology_node = startover.ontology_node:main',
             'situation_node = startover.situation_node:main',
-            'cmd_vel_filter_node = startover.cmd_vel_filter_node:main'
+            'cmd_vel_filter_node = startover.cmd_vel_filter_node:main',
+            'scan_normalizer_node = startover.scan_normalizer_node:main',
+            'auto_localize_node = startover.auto_localize_node:main',
+            'control_panel_node = startover.control_panel_node:main'
         ],
     },
 )
