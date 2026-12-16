@@ -81,7 +81,7 @@ def test_norm_lifecycle_follows_is_involved_in(ontology_node):
     sits(node, "At_Base_Station_Sit", "Human_Proximity_Sit")
     node.reason_cycle()
     assert state(node, "Yield_To_Human_Norm") == "activated"
-    assert limits[-1] == CAP  # value read from ewhr:speed_cap_mps
+    assert limits[-1] == CAP  # value from config/world_model.yaml speed_caps_mps
 
     sits(node, "At_Base_Station_Sit")
     node.reason_cycle()
@@ -90,12 +90,16 @@ def test_norm_lifecycle_follows_is_involved_in(ontology_node):
 
 
 def test_mission_norm_is_fulfilled_by_its_fact(ontology_node):
-    """Complete_Task_With_Best_Effort_Norm is activated in mission situations and fulfilled by Mission_Logged_Fact."""
+    """Complete_Task_With_Best_Effort_Norm is activated in mission situations and fulfilled once
+    its plans' facts hold (Robot_At_Shelf_Fact from Transport_To_Shelf_Plan, Mission_Logged_Fact
+    from Delivery_And_Log_Plan), derived through satisfies/contains/is_implemented_by/establishes."""
     node, _, _, _ = ontology_node
     sits(node, "At_Base_Station_Sit")
     node.reason_cycle()
     assert state(node, "Complete_Task_With_Best_Effort_Norm") == "activated"
-    node.asserted_facts.add("Mission_Logged_Fact")
+    assert node.norm_specs["Complete_Task_With_Best_Effort_Norm"]["fulfilment_facts"] == {
+        "Robot_At_Shelf_Fact", "Mission_Logged_Fact"}
+    node.asserted_facts.update({"Robot_At_Shelf_Fact", "Mission_Logged_Fact"})
     node.reason_cycle()
     assert state(node, "Complete_Task_With_Best_Effort_Norm") == "fulfilled"
 
@@ -153,7 +157,7 @@ def test_prohibition_violation_detected_from_pose(ontology_node):
     node, _, _, _ = ontology_node
     sits(node, "At_Base_Station_Sit", "Maintenance_In_Progress_Sit")
     node.reason_cycle()
-    node._pose = (3.0, -1.5)  # inside Maintenance_1 (ewhr:boundary)
+    node._pose = (3.0, -1.5)  # inside Maintenance_1 (boundary in config/world_model.yaml)
     node.reason_cycle()
     assert state(node, "Do_Not_Enter_Restricted_Area_Norm") == "violated"
     node._pose = (0.0, 0.0)

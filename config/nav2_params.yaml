@@ -164,8 +164,8 @@ local_costmap:
       robot_radius: 0.22
       plugins: ["voxel_layer", "inflation_layer"]
       # Prohibition effect (ROADMAP Phase 7): the ontology toggles this filter
-      # through <costmap>/keepout_filter/toggle_filter while a Prohibition with
-      # ewhr:restricts_area is activated. Starts disabled (norm not_applicable).
+      # through <costmap>/keepout_filter/toggle_filter while a Prohibition is
+      # activated (keepout on the ewhr:restricted_area areas). Starts disabled (norm not_applicable).
       filters: ["keepout_filter"]
       keepout_filter:
         plugin: "nav2_costmap_2d::KeepoutFilter"
@@ -214,8 +214,8 @@ global_costmap:
       track_unknown_space: true
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
       # Prohibition effect (ROADMAP Phase 7): the ontology toggles this filter
-      # through <costmap>/keepout_filter/toggle_filter while a Prohibition with
-      # ewhr:restricts_area is activated. Starts disabled (norm not_applicable).
+      # through <costmap>/keepout_filter/toggle_filter while a Prohibition is
+      # activated (keepout on the ewhr:restricted_area areas). Starts disabled (norm not_applicable).
       filters: ["keepout_filter"]
       keepout_filter:
         plugin: "nav2_costmap_2d::KeepoutFilter"

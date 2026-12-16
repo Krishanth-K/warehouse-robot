@@ -78,3 +78,47 @@ def test_site_overrides_calibrate_geometry_without_editing_owl(world):
     assert wm["areas"]["Maintenance_1"]["boundary"][0] == (1.0, -1.5)
     assert wm["areas"]["Maintenance_1"]["area_type"] == "restricted_area"
     assert load_world_model(world, overrides={})["places"]["Shelf_A"]["x"] == 6.2
+
+
+def test_relations_derived_from_original_tbox_terms(world):
+    """Relations the code derives instead of using extra ontology terms."""
+    norms = get_norm_specs(world)
+    assert norms["Accept_Task_Assignments_Norm"]["fulfilment_facts"] == {"Authorized_Fact", "System_Healthy_Fact"}
+    assert norms["Lock_Base_Stability_Norm"]["fulfilment_facts"] == {"Box_X_Is_Held_Fact"}
+    # Compliance norms: no fact to establish in their own situations.
+    assert norms["Yield_To_Human_Norm"]["fulfilment_facts"] == set()
+    assert norms["Do_Not_Enter_Restricted_Area_Norm"]["fulfilment_facts"] == set()
+    assert norms["Deliver_Urgent_Order_Norm"]["fulfilment_facts"] == set()
+    assert norms["Do_Not_Enter_Restricted_Area_Norm"]["restricted_areas"] == ["Maintenance_1"]
+    assert norms["Yield_To_Human_Norm"]["restricted_areas"] == []
+
+    der = get_derogation_specs(world)["Maintenance_Access_Derogation"]
+    assert der["authorized_agents"] == {"Supervisor_A": "Supervisor_Role"}  # via nep:stipulates
+
+    dil = get_dilemma_specs(world)["Urgent_Delivery_Dilemma"]
+    assert dil["principle"] == "Double_Effect_Principle"
+    assert dil["preferred"] == ["Yield_To_Human_Norm"]
+    assert dil["resolved_by"] == {"Maintenance_Access_Derogation"}
+
+
+def test_ontology_uses_no_terms_outside_the_original_tbox():
+    """The working M0 declares no ewhr/nep/tlo term the original TBox lacks, and working/ has no TBox copy."""
+    import re
+    onto = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ontology")
+    decl = re.compile(r"^\s*(?:Class|ObjectProperty|DataProperty|AnnotationProperty|Datatype|DataType):\s*((?:nep|ewhr|tlo):\w+)", re.M)
+
+    def declared(folder, names):
+        out = set()
+        for n in names:
+            with open(os.path.join(folder, n), encoding="utf-8") as f:
+                out |= set(decl.findall(f.read()))
+        return out
+
+    tbox = ["ERAS-TLO-owl-manchester-axioms.owl", "ERAS-NEP-owl-manchester-axioms.owl",
+            "ERAS-EWHR-owl-manchester-axioms2.owl"]
+    original = declared(onto, tbox)
+    working = os.path.join(onto, "working")
+    assert sorted(os.listdir(working)) == ["ERAS-EWHR-M0-instance-model.owl", "README.md", "catalog-v001.xml"], "working/ must hold no TBox copy"
+    extra = declared(working, ["ERAS-EWHR-M0-instance-model.owl"]) - original
+    assert not extra, f"terms not in the original TBox: {sorted(extra)}"
+

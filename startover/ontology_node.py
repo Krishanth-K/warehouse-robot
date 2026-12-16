@@ -2,7 +2,7 @@
 
 Each cycle (1 Hz):
   1. resolve the recognised Situations (and their nep:succeeds chains)
-  2. run the generic norm lifecycle (nep:is_involved_in, ewhr:fulfilled_by,
+  2. run the generic norm lifecycle (nep:is_involved_in, fulfilment facts,
      derogations, violations) and write the states into the OWL graph
   3. recognise EthicalDilemmas (both caused_by norms activated), apply the
      mitigation principle, escalate after ewhr:timeout_sec
@@ -86,7 +86,7 @@ class OntologyNode(Node):
         self.norm_specs = get_norm_specs(self.world)
         self.derogation_specs = get_derogation_specs(self.world)
         self.dilemma_specs = get_dilemma_specs(self.world)
-        self.nominal_speed = nominal_speed(self.world)
+        self.nominal_speed = nominal_speed()
         self.plan_repertoire = robot_plan_repertoire(self.world)
         self.coords = self._load_coords()
 
@@ -386,7 +386,7 @@ class OntologyNode(Node):
                         "deontic": spec.get("deontic"),
                         "involved_in": sorted(spec.get("involved", [])),
                         "speed_cap": spec.get("speed_cap"),
-                        "restricts_area": spec.get("restricts_area"),
+                        "restricted_areas": spec.get("restricted_areas", []),
                     }
                     for n, spec in self.norm_specs.items()
                 },
@@ -607,11 +607,11 @@ class OntologyNode(Node):
             if self.lifecycle.states.get(norm) != "activated":
                 self._overspeed_since.pop(norm, None)
                 continue
-            area = spec.get("restricts_area")
-            if area and self._pose is not None:
-                poly = self.world_model["areas"].get(area, {}).get("boundary")
-                if poly and point_in_polygon(self._pose[0], self._pose[1], poly):
-                    violations.add(norm)
+            if self._pose is not None:
+                for area in spec.get("restricted_areas", []):
+                    poly = self.world_model["areas"].get(area, {}).get("boundary")
+                    if poly and point_in_polygon(self._pose[0], self._pose[1], poly):
+                        violations.add(norm)
             cap = spec.get("speed_cap")
             if cap is not None:
                 if self._speed > cap + SPEED_VIOLATION_MARGIN:
@@ -678,7 +678,7 @@ class OntologyNode(Node):
         now = time.time()
         for dname, entry in list(self._active_derogations.items()):
             if entry["expires_at"] is not None and now >= entry["expires_at"]:
-                self._end_derogation(dname, "ewhr:max_duration_sec reached" if not dname.startswith("Runtime_") else "duration elapsed")
+                self._end_derogation(dname, "maximum duration reached" if not dname.startswith("Runtime_") else "duration elapsed")
 
     # ── Ethical dilemmas (Phase 8) ───────────────────────────────────────────
     def _update_dilemmas(self):
@@ -741,8 +741,8 @@ class OntologyNode(Node):
     def _enforce_active_norms(self, active_sit=None):
         """Standing enforcement of activated norms through Layer 3, read from the ontology.
 
-        Obligation with ewhr:speed_cap_mps  → /speed_limit = min cap (else nominal_speed_mps)
-        Prohibition with ewhr:restricts_area → keepout filter ON for that area, and
+        Obligation with a speed cap (config)  → /speed_limit = min cap (else the nominal speed)
+        Prohibition → keepout filter ON for the areas with ewhr:area_type restricted_area, and
             /ontology_veto while the Nav2 plan crosses it (Restricted_Zone_Path_Sit)
         """
         states = self.lifecycle.states
@@ -758,7 +758,7 @@ class OntologyNode(Node):
 
         prohibitions = [
             n for n, spec in self.norm_specs.items()
-            if spec.get("deontic") == "Prohibition" and spec.get("restricts_area") and states.get(n) == "activated"
+            if spec.get("deontic") == "Prohibition" and spec.get("restricted_areas") and states.get(n) == "activated"
         ]
         keepout = bool(prohibitions)
         if keepout != self._enforced["keepout"]:

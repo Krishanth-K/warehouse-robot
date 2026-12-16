@@ -46,8 +46,8 @@ def norm_change_sentence(norm, old, new, reason, specs, speed_cap=None):
     if new == "activated":
         if spec.get("deontic") == "Obligation" and spec.get("speed_cap") is not None:
             effect = f" Effect: speed capped at {spec['speed_cap']:.2f} m/s."
-        elif spec.get("deontic") == "Prohibition" and spec.get("restricts_area"):
-            effect = f" Effect: {spec['restricts_area']} is a keepout zone."
+        elif spec.get("deontic") == "Prohibition" and spec.get("restricted_areas"):
+            effect = f" Effect: {', '.join(spec['restricted_areas'])} is a keepout zone."
     grounds = ""
     if spec.get("principles"):
         grounds = f" It accommodates {', '.join(spec['principles'])}."

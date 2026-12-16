@@ -16,15 +16,24 @@ all: build clean-sim
 	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && \
 		ros2 launch startover launch_sim.launch.py world:=$(WORKSPACE_DIR)/install/startover/share/startover/worlds/$(WORLD)"
 
+# The TBox (TLO, NEP, EWHR) is always the original in ontology/ (source of truth,
+# never edited). Only the M0 (ABox) can be switched:
+#   ontology/working/  experimental M0 the current code needs (default)
+#   ontology/          the original M0
+# Override with: make ontology M0_DIR=$(PWD)/ontology
+TBOX_DIR ?= $(PKG_DIR)/ontology
+M0_DIR ?= $(PKG_DIR)/ontology/working
+
 ontology:
 	@echo "Downloading robot.jar if missing..."
 	@wget -qnc -O $(PKG_DIR)/ontology/robot.jar https://github.com/ontodev/robot/releases/latest/download/robot.jar || true
-	@echo "Merging TBox and ABox into EWHR_integrated_new.owl..."
+	@echo "Merging TBox and ABox from $(M0_DIR) into EWHR_integrated_new.owl..."
 	@java -jar $(PKG_DIR)/ontology/robot.jar merge \
-	  --input $(PKG_DIR)/ontology/ERAS-TLO-owl-manchester-axioms.owl \
-	  --input $(PKG_DIR)/ontology/ERAS-NEP-owl-manchester-axioms.owl \
-	  --input $(PKG_DIR)/ontology/ERAS-EWHR-owl-manchester-axioms2.owl \
-	  --input $(PKG_DIR)/ontology/ERAS-EWHR-M0-instance-model.owl \
+	  --catalog $(M0_DIR)/catalog-v001.xml \
+	  --input $(TBOX_DIR)/ERAS-TLO-owl-manchester-axioms.owl \
+	  --input $(TBOX_DIR)/ERAS-NEP-owl-manchester-axioms.owl \
+	  --input $(TBOX_DIR)/ERAS-EWHR-owl-manchester-axioms2.owl \
+	  --input $(M0_DIR)/ERAS-EWHR-M0-instance-model.owl \
 	  --output $(PKG_DIR)/ontology/EWHR_integrated_new.owl
 
 build: ontology

@@ -31,7 +31,7 @@ make real-map-save             # writes maps/site_map.{pgm,yaml}
 Tip: for mapping without the ontology running, use plain teleop:
 `ros2 run turtlebot3_teleop teleop_keyboard` (publishes straight to `/cmd_vel`).
 
-## 3. Calibrate the meaning of the map (no OWL edit needed)
+## 3. Calibrate the map coordinates (no OWL edit needed)
 1. Start `make real-nav` and RViz (`make rviz`); localise with "2D Pose Estimate".
 2. Use "Publish Point" to read map coordinates for: base, shelf, line, and the
    4 corners of the restricted aisle.
@@ -76,7 +76,7 @@ The same timelines run in simulation with `make scenario SCENARIO=s2_emergency_d
 |---|---|---|
 | `Close_Gripper_Motor` / `Open_Gripper_Motor` | no-op | no-op (no arm); the "box" is held after the dwell at the shelf |
 | `Engage_Wheel_Brakes` | cancel the Nav2 goal | same; the Burger has no brakes, the base holds still with zero velocity |
-| `Set_Motor_Velocity_0.5` | no-op, speed is norm-driven | same: `/speed_limit` from `ewhr:speed_cap_mps` (0.08) / `nominal_speed_mps` (0.22) |
+| `Set_Motor_Velocity_0.5` | no-op, speed is norm-driven | same: `/speed_limit` from the speed cap (0.08) / `nominal_speed_mps` (0.22) in `config/world_model.yaml` |
 | keepout | Nav2 KeepoutFilter, toggled by the ontology | same |
 
 ## 6. Safety checklist (before every run)

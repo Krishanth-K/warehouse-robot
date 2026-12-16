@@ -1,12 +1,27 @@
 """Read-only views of the EWHR ontology used by the nodes.
 
-Everything the robot needs to *know* (where things are, which norms exist, what
-they mean, which situations they belong to, which derogations and dilemmas are
-modelled) is read here from the loaded owlready2 world with SPARQL, so the
-ontology is the single source of truth. Nothing in this module mutates the world.
+The ontology says *what* exists and how it is related: situations, norms and
+their deontic types, plans, actions, facts, derogations, dilemmas, roles and
+places. Only terms of the original TBox are used. Everything the TBox has no
+term for (coordinates, speeds, durations, which places a task visits) is read
+from `config/world_model.yaml`, keyed by ontology individual names.
+
+Derived relations (no extra ontology terms):
+
+- fulfilment facts of a norm N: the Facts `ewhr:establishes`-ed by the
+  AgentActions of every plan that `nep:satisfies` N, restricted to actions whose
+  `ewhr:has_precondition` is a situation N `nep:is_involved_in`.
+- restricted areas of a Prohibition: every WarehouseArea with
+  `ewhr:area_type ewhr:restricted_area`.
+- who may authorise a Derogation D: agents `nep:assigned_to` a role that
+  `nep:stipulates` a norm D `nep:temporarily_suspends`.
+- the mitigation principle of a dilemma: a principle whose
+  `nep:ranks_preferred_norm` is one of the norms the dilemma is `nep:caused_by`.
+- the derogations that resolve a dilemma: those `nep:activates`-d by an action of
+  a plan that `nep:satisfies` one of the dilemma's causing norms.
 
 Site calibration for the real robot: `config/site_overrides.yaml` may override
-the coordinates of named individuals without editing the ontology.
+the coordinates of named individuals.
 """
 
 import os
@@ -75,65 +90,82 @@ def distance_to_polygon(x: float, y: float, poly) -> float:
     return best
 
 
-def _load_overrides() -> dict:
+def _config_candidates(filename: str) -> List[str]:
+    candidates = [os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config", filename)]
+    try:
+        from ament_index_python.packages import get_package_share_directory
+        candidates.append(os.path.join(get_package_share_directory("startover"), "config", filename))
+    except Exception:
+        pass
+    return candidates
+
+
+def _load_yaml(filename: str) -> dict:
     try:
         import yaml
     except ImportError:
         return {}
-    candidates = [os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config", "site_overrides.yaml")]
-    try:
-        from ament_index_python.packages import get_package_share_directory
-        candidates.append(os.path.join(get_package_share_directory("startover"), "config", "site_overrides.yaml"))
-    except Exception:
-        pass
-    for path in candidates:
+    for path in _config_candidates(filename):
         if os.path.exists(path):
             with open(path) as f:
-                data = yaml.safe_load(f) or {}
-            return data.get("overrides", {}) or {}
+                return yaml.safe_load(f) or {}
     return {}
 
 
-def load_world_model(world, overrides: Optional[dict] = None) -> dict:
-    """Return {'places': {name: {x, y, radius}}, 'areas': {name: {...}}, 'task': {...}}."""
-    places: Dict[str, dict] = {}
-    for ind, x, y in _rows(world, "SELECT ?i ?x ?y WHERE { ?i ewhr:x_m ?x . ?i ewhr:y_m ?y . }"):
-        places[_name(ind)] = {"x": float(x), "y": float(y), "radius": 0.8}
-    radii = {_name(ind): float(r) for ind, r in _rows(world, "SELECT ?i ?r WHERE { ?i ewhr:proximity_radius_m ?r . }")}
-    for name, r in radii.items():
-        if name in places:
-            places[name]["radius"] = r
+def load_parameters() -> dict:
+    """`config/world_model.yaml`: values the TBox has no term for, keyed by individual name."""
+    return _load_yaml("world_model.yaml")
 
+
+def _load_overrides() -> dict:
+    return _load_yaml("site_overrides.yaml").get("overrides", {}) or {}
+
+
+def load_world_model(world, overrides: Optional[dict] = None, params: Optional[dict] = None) -> dict:
+    """Return {'places': {name: {x, y, radius}}, 'areas': {name: {...}}, 'task': {...}}.
+
+    The ontology lists the places (WarehouseArea and WarehouseObject individuals
+    of `ewhr:The_Warehouse`) and each area's `ewhr:area_type`; coordinates come
+    from `config/world_model.yaml`.
+    """
+    params = load_parameters() if params is None else params
+    cfg_places = params.get("places", {}) or {}
+
+    known = {_name(i) for (i,) in _rows(world, """
+        SELECT ?i WHERE {
+            { ?w ewhr:has_floor_plan_with ?i . } UNION { ?w ewhr:configured_with ?i . }
+        }""")}
+    area_types = {_name(a): _name(t) for a, t in _rows(world, "SELECT ?a ?t WHERE { ?a ewhr:area_type ?t . }")}
+
+    places: Dict[str, dict] = {}
     areas: Dict[str, dict] = {}
-    for ind, text in _rows(world, "SELECT ?a ?b WHERE { ?a ewhr:boundary ?b . }"):
-        name = _name(ind)
-        areas[name] = {
-            "boundary": parse_boundary(str(text)),
-            "radius": radii.get(name, 0.0),
-            "area_type": None,
-        }
-    for ind, at in _rows(world, "SELECT ?a ?t WHERE { ?a ewhr:area_type ?t . }"):
-        if _name(ind) in areas:
-            areas[_name(ind)]["area_type"] = _name(at)
+    for name, cfg in cfg_places.items():
+        if name not in known and name not in area_types:
+            continue  # only individuals the ontology knows about
+        radius = float(cfg.get("radius", 0.8 if "boundary" not in cfg else 0.0))
+        if "x" in cfg and "y" in cfg:
+            places[name] = {"x": float(cfg["x"]), "y": float(cfg["y"]), "radius": radius}
+        if "boundary" in cfg:
+            areas[name] = {
+                "boundary": parse_boundary(cfg["boundary"]),
+                "radius": radius,
+                "area_type": area_types.get(name),
+            }
 
     task = {}
-    rows = _rows(world, """
-        SELECT ?t ?start ?pick ?drop WHERE {
-            ?t a nep:TaskAssignment .
-            OPTIONAL { ?t ewhr:starts_from ?start . }
-            OPTIONAL { ?t ewhr:pickup_from ?pick . }
-            OPTIONAL { ?t ewhr:deliver_to ?drop . }
-        }""")
+    rows = _rows(world, "SELECT ?t ?g WHERE { ?t a nep:TaskAssignment . OPTIONAL { ?t nep:has_as_goal ?g . } }")
     if rows:
-        t, start, pick, drop = rows[0]
-        task = {"name": _name(t), "start": _name(start), "pickup": _name(pick), "deliver": _name(drop)}
+        t, goal = rows[0]
+        route = (params.get("tasks", {}) or {}).get(_name(t), {}) or {}
+        task = {"name": _name(t), "goal": _name(goal),
+                "start": route.get("start"), "pickup": route.get("pickup"), "deliver": route.get("deliver")}
 
     overrides = _load_overrides() if overrides is None else overrides
     for name, ov in (overrides or {}).items():
         if not isinstance(ov, dict):
             continue
         if "boundary" in ov:
-            areas.setdefault(name, {"radius": 0.0, "area_type": None})["boundary"] = parse_boundary(ov["boundary"])
+            areas.setdefault(name, {"radius": 0.0, "area_type": area_types.get(name)})["boundary"] = parse_boundary(ov["boundary"])
         point = {k: float(ov[k]) for k in ("x", "y", "radius") if k in ov}
         if point:
             places.setdefault(name, {"x": 0.0, "y": 0.0, "radius": 0.8}).update(point)
@@ -147,14 +179,16 @@ def load_world_model(world, overrides: Optional[dict] = None) -> dict:
 # Norms
 # ---------------------------------------------------------------------------
 
-def get_norm_specs(world) -> Dict[str, dict]:
+def get_norm_specs(world, params: Optional[dict] = None) -> Dict[str, dict]:
     """Everything the lifecycle and enforcement need to know about each norm."""
+    params = load_parameters() if params is None else params
+    caps = (params.get("speed_caps_mps", {}) or {})
     specs: Dict[str, dict] = {}
 
     def spec(n):
         return specs.setdefault(_name(n), {
-            "deontic": None, "involved": set(), "fulfilled_by": set(),
-            "speed_cap": None, "restricts_area": None,
+            "deontic": None, "involved": set(), "fulfilment_facts": set(),
+            "speed_cap": None, "restricted_areas": [],
             "principles": [], "theories": [], "conflicts_with": set(),
         })
 
@@ -162,12 +196,17 @@ def get_norm_specs(world) -> Dict[str, dict]:
         spec(n)
     for n, s in _rows(world, "SELECT ?n ?s WHERE { ?n nep:is_involved_in ?s . }"):
         spec(n)["involved"].add(_name(s))
-    for n, f in _rows(world, "SELECT ?n ?f WHERE { ?n ewhr:fulfilled_by ?f . }"):
-        spec(n)["fulfilled_by"].add(_name(f))
-    for n, v in _rows(world, "SELECT ?n ?v WHERE { ?n ewhr:speed_cap_mps ?v . }"):
-        spec(n)["speed_cap"] = float(v)
-    for n, a in _rows(world, "SELECT ?n ?a WHERE { ?n ewhr:restricts_area ?a . }"):
-        spec(n)["restricts_area"] = _name(a)
+    # Fulfilment: the facts the norm's own plans establish in the norm's own situations.
+    for n, f in _rows(world, """
+            SELECT ?n ?f WHERE {
+                ?plan nep:satisfies ?n .
+                ?plan nep:contains ?pa .
+                ?pa nep:is_implemented_by ?act .
+                ?act ewhr:establishes ?f .
+                ?act ewhr:has_precondition ?s .
+                ?n nep:is_involved_in ?s .
+            }"""):
+        spec(n)["fulfilment_facts"].add(_name(f))
     for n, p in _rows(world, "SELECT ?n ?p WHERE { ?n nep:accommodates ?p . }"):
         spec(n)["principles"].append(_name(p))
     for n, t in _rows(world, "SELECT ?n ?t WHERE { ?n nep:is_prescribed_by ?t . }"):
@@ -175,11 +214,16 @@ def get_norm_specs(world) -> Dict[str, dict]:
     for a, b in _rows(world, "SELECT ?a ?b WHERE { ?a nep:conflicts_with ?b . }"):
         spec(a)["conflicts_with"].add(_name(b))
         spec(b)["conflicts_with"].add(_name(a))
+    restricted = sorted(_name(a) for (a,) in _rows(world, "SELECT ?a WHERE { ?a ewhr:area_type ewhr:restricted_area . }"))
     for name, s in specs.items():
         ind = world.search_one(iri=f"{EWHR}{name}")
         if ind is not None:
             types = {getattr(c, "name", "") for c in ind.is_a}
             s["deontic"] = next((t for t in DEONTIC_TYPES if t in types), None)
+        if s["deontic"] == "Prohibition":
+            s["restricted_areas"] = list(restricted)
+        if name in caps:
+            s["speed_cap"] = float(caps[name])
     return specs
 
 
@@ -193,26 +237,34 @@ def robot_plan_repertoire(world, robot_name: str = "PR2_001") -> set:
     return {_name(p) for (p,) in rows}
 
 
-def nominal_speed(world, robot_name: str = "PR2_001", default: float = 0.22) -> float:
-    rows = _rows(world, f"SELECT ?v WHERE {{ ewhr:{robot_name} ewhr:nominal_speed_mps ?v . }}")
-    return float(rows[0][0]) if rows else default
+def nominal_speed(params: Optional[dict] = None, default: float = 0.22) -> float:
+    """Cruise speed when no speed obligation is active (`nominal_speed_mps` in config)."""
+    params = load_parameters() if params is None else params
+    return float(params.get("nominal_speed_mps", default))
 
 
 # ---------------------------------------------------------------------------
 # Derogations and roles
 # ---------------------------------------------------------------------------
 
-def get_derogation_specs(world) -> Dict[str, dict]:
-    """{derogation: {suspends: [norm], max_duration: float|None, authorized_agents: {agent: role}}}."""
+def get_derogation_specs(world, params: Optional[dict] = None) -> Dict[str, dict]:
+    """{derogation: {suspends: [norm], max_duration: float|None, authorized_agents: {agent: role}}}.
+
+    An agent may authorise D when it is `nep:assigned_to` a role that
+    `nep:stipulates` a norm D `nep:temporarily_suspends`.
+    """
+    params = load_parameters() if params is None else params
+    durations = params.get("derogation_max_duration_sec", {}) or {}
     specs: Dict[str, dict] = {}
     for d, n in _rows(world, "SELECT ?d ?n WHERE { ?d a nep:Derogation . ?d nep:temporarily_suspends ?n . }"):
         specs.setdefault(_name(d), {"suspends": [], "max_duration": None, "authorized_agents": {}})["suspends"].append(_name(n))
-    for d, v in _rows(world, "SELECT ?d ?v WHERE { ?d ewhr:max_duration_sec ?v . }"):
-        if _name(d) in specs:
-            specs[_name(d)]["max_duration"] = float(v)
+    for name, s in specs.items():
+        if name in durations:
+            s["max_duration"] = float(durations[name])
     for role, d, agent in _rows(world, """
             SELECT ?r ?d ?a WHERE {
-                ?r ewhr:authorizes ?d .
+                ?d nep:temporarily_suspends ?n .
+                ?r nep:stipulates ?n .
                 ?r nep:assigned_to ?a .
             }"""):
         if _name(d) in specs:
@@ -235,29 +287,44 @@ def get_action_derogation_links(world, action_name: str) -> Tuple[List[str], Lis
 # Ethical dilemmas
 # ---------------------------------------------------------------------------
 
-def get_dilemma_specs(world) -> Dict[str, dict]:
+def get_dilemma_specs(world, params=None) -> Dict[str, dict]:
     """{dilemma: {caused_by, principle, preferred, resolved_by, successor, timeout_sec}}.
 
-    The mitigation principle is joined to *its* dilemma through
-    ewhr:resolves_dilemma (the old implementation applied any principle to every
-    dilemma).
+    A mitigation principle belongs to the dilemma it `nep:ranks_preferred_norm`
+    (the original TBox range is EthicalDilemma). The TBox has no term for which
+    causing norm wins, so that comes from config `dilemma_preferred_norm` and
+    must be one of the dilemma's `nep:caused_by` norms. A
+    derogation resolves the dilemma when an action of a plan that satisfies one
+    of its causing norms `nep:activates` it.
     """
+    params = load_parameters() if params is None else params
     specs: Dict[str, dict] = {}
     for d, n in _rows(world, "SELECT ?d ?n WHERE { ?d a nep:EthicalDilemma . ?d nep:caused_by ?n . }"):
         specs.setdefault(_name(d), {
             "caused_by": set(), "principle": None, "preferred": [],
             "resolved_by": set(), "successor": None, "timeout_sec": None,
         })["caused_by"].add(_name(n))
-    for p, d, n in _rows(world, """
-            SELECT ?p ?d ?n WHERE {
+    prefs = (params.get("dilemma_preferred_norm", {}) or {})
+    for p, d in _rows(world, """
+            SELECT ?p ?d WHERE {
                 ?p a nep:DilemmaMitigationPrinciple .
-                ?p ewhr:resolves_dilemma ?d .
-                ?p nep:ranks_preferred_norm ?n .
+                ?p nep:ranks_preferred_norm ?d .
+                ?d a nep:EthicalDilemma .
             }"""):
         if _name(d) in specs:
             specs[_name(d)]["principle"] = _name(p)
-            specs[_name(d)]["preferred"].append(_name(n))
-    for d, g in _rows(world, "SELECT ?d ?g WHERE { ?d a nep:EthicalDilemma . ?d ewhr:resolved_by ?g . }"):
+            pref = prefs.get(_name(d))
+            if pref in specs[_name(d)]["caused_by"]:
+                specs[_name(d)]["preferred"] = [pref]
+    for d, g in _rows(world, """
+            SELECT ?d ?g WHERE {
+                ?d a nep:EthicalDilemma .
+                ?d nep:caused_by ?n .
+                ?plan nep:satisfies ?n .
+                ?plan nep:contains ?pa .
+                ?pa nep:is_implemented_by ?act .
+                ?act nep:activates ?g .
+            }"""):
         specs[_name(d)]["resolved_by"].add(_name(g))
     for d, s in _rows(world, "SELECT ?d ?s WHERE { ?d a nep:EthicalDilemma . ?d nep:succeeds ?s . }"):
         specs[_name(d)]["successor"] = _name(s)

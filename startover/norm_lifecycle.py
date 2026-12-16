@@ -8,7 +8,9 @@ each reasoning cycle:
    involvement changes (it is tied to the episode it was given in)
 3. A recognised Situation S has ``N nep:is_involved_in S`` (an *episode*):
    - the robot broke N during this episode     -> ``violated``
-   - a Fact in ``N ewhr:fulfilled_by`` holds    -> ``fulfilled``
+   - all of N's fulfilment Facts hold           -> ``fulfilled``
+     (the Facts that N's own plans establish in N's own situations;
+     derived in world_model.get_norm_specs)
    - otherwise                                  -> ``activated``
 4. No involving situation any more (episode ended):
    - violated during the episode                -> ``violated``
@@ -28,7 +30,7 @@ ACTIVATED = "activated"
 
 class NormLifecycle:
     def __init__(self, specs: Dict[str, dict]):
-        # specs: {norm: {"involved": set(sit), "fulfilled_by": set(fact), ...}}
+        # specs: {norm: {"involved": set(sit), "fulfilment_facts": set(fact), ...}}
         self.specs = specs
         self._episodes: Dict[str, dict] = {}       # norm -> {"violated": bool}
         self._last_outcome: Dict[str, str] = {}
@@ -63,7 +65,8 @@ class NormLifecycle:
         changes = []
         for norm, spec in self.specs.items():
             old = self.states.get(norm, "not_applicable")
-            fulfil_facts = spec.get("fulfilled_by", set())
+            fulfil_facts = spec.get("fulfilment_facts", set())
+            fulfilled_now = bool(fulfil_facts) and fulfil_facts <= facts
             is_involved = norm in involved
 
             # Manual overrides last until the norm's involvement changes.
@@ -82,7 +85,7 @@ class NormLifecycle:
                 ep = self._episodes.pop(norm)
                 if ep["violated"]:
                     outcome = "violated"
-                elif fulfil_facts & facts:
+                elif fulfilled_now:
                     outcome = "fulfilled"
                 elif fulfil_facts:
                     outcome = "expired"
@@ -98,8 +101,8 @@ class NormLifecycle:
                 ep = self._episodes[norm]
                 if ep["violated"]:
                     new, reason = "violated", "broken during this episode"
-                elif fulfil_facts & facts:
-                    new, reason = "fulfilled", f"fact {sorted(fulfil_facts & facts)[0]} holds"
+                elif fulfilled_now:
+                    new, reason = "fulfilled", f"facts {', '.join(sorted(fulfil_facts))} hold"
                 else:
                     sits = sorted(spec.get("involved", set()) & set(situations))
                     new, reason = ACTIVATED, f"involved in {', '.join(sits)}"

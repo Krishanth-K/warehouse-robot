@@ -7,7 +7,7 @@
 Polygons are in the map frame (metres), e.g. read off RViz with "Publish Point".
 Writes <out>.pgm/.yaml (same size, resolution and origin as the map; black inside
 the polygons) and prints the matching `config/site_overrides.yaml` snippet so the
-ontology's ewhr:boundary for Maintenance_1 can be calibrated without editing OWL.
+boundary of Maintenance_1 (config/world_model.yaml) can be calibrated per site.
 """
 
 import argparse

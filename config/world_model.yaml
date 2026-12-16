@@ -1,0 +1,39 @@
+# Values the original TBox has no term for, keyed by ontology individual names.
+# Read by startover/world_model.py (ontology_node and situation_node).
+#
+# The ontology still decides WHAT exists and WHEN it applies: which places the
+# warehouse has (ewhr:has_floor_plan_with / ewhr:configured_with), which areas are
+# restricted (ewhr:area_type), which norms are Obligations/Prohibitions and when
+# they are activated, which derogations suspend which norms. This file only
+# supplies the numbers. Names that are not individuals in the ontology are ignored.
+#
+# For site calibration of the real robot, use config/site_overrides.yaml.
+
+# Coordinates in the map frame (metres). Points: x, y, radius (how close counts
+# as "at" the place). Areas: boundary polygon "x1,y1 x2,y2 ...".
+places:
+  Base_Station:  { x: 0.0,  y: 0.0,  radius: 0.8 }
+  Shelf_A:       { x: 6.2,  y: 0.6,  radius: 0.8 }
+  Line_B:        { x: -0.6, y: -1.6, radius: 0.8 }
+  Maintenance_1: { boundary: "1.5,-2.2 4.5,-2.2 4.5,-0.9 1.5,-0.9" }   # Aisle B
+  Aisle_4:       { boundary: "1.5,2.1 4.5,2.1 4.5,3.7 1.5,3.7", radius: 2.5 }
+
+# Route of each nep:TaskAssignment (the ontology gives its goal via nep:has_as_goal).
+tasks:
+  Order_101_Fetch_Box: { start: Base_Station, pickup: Shelf_A, deliver: Line_B }
+
+# Robot cruise speed when no speed Obligation is activated (TurtleBot3 Burger).
+nominal_speed_mps: 0.22
+
+# Speed cap applied while an Obligation norm is activated.
+speed_caps_mps:
+  Yield_To_Human_Norm: 0.08
+
+# Safety upper bound on how long a nep:Derogation may stay active.
+derogation_max_duration_sec:
+  Maintenance_Access_Derogation: 180.0
+
+# Which of a dilemma's caused_by norms its mitigation principle prefers
+# (the TBox has no term for this).
+dilemma_preferred_norm:
+  Urgent_Delivery_Dilemma: Yield_To_Human_Norm

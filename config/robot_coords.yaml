@@ -1,7 +1,6 @@
-# Fallback only. The ontology is the source of truth for geometry:
-# ewhr:x_m / ewhr:y_m / ewhr:boundary on WarehouseArea individuals and the
-# TaskAssignment (starts_from / pickup_from / deliver_to). For site calibration
-# on the real robot use config/site_overrides.yaml instead of editing the OWL.
+# Fallback only, used when the ontology cannot be loaded. Coordinates normally
+# come from config/world_model.yaml (keyed by ontology individual names). For
+# site calibration on the real robot use config/site_overrides.yaml.
 base_station:   { x: 0.0,  y: 0.0 }
 shelf:          { x: 6.2,  y: 0.6 }
 assembly_line:  { x: -0.6, y: -1.6 }

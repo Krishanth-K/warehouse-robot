@@ -1,5 +1,10 @@
 # TBox cleanup (Phase 3) and why most of NEP stays
 
+> **Superseded 2026-12-10:** the original TBox and M0 were restored in `ontology/`
+> (only the `nep` prefix fix kept). The cleaned-up files described below live on in
+> `ontology/working/` until the code is aligned with the original TBox. See
+> `ontology/working/README.md`.
+
 ## Done
 - **SWRL rules removed** from `ERAS-NEP-owl-manchester-axioms.owl` (7 rules plus the
   commented `sqwrl` prefix lines, also in TLO). They never ran: the code never calls

@@ -22,8 +22,8 @@ team. ✅ = implemented in this pass.
    ontology buys: same behaviour, but behaviour changes by editing OWL only
    (count: lines of OWL vs lines of Python changed per new rule).
 3. **"Edit the ontology live" demo (S, high).** Show adding a new norm (e.g.
-   `Slow_In_Aisle_4_Norm`, Obligation, `speed_cap_mps 0.12`, `is_involved_in` a new
-   `In_Aisle_4_Sit`) with zero code changes: `make ontology && make build`, rerun.
+   `Slow_In_Aisle_4_Norm`, Obligation, `is_involved_in` a new `In_Aisle_4_Sit`, plus
+   a 0.12 m/s entry in `config/world_model.yaml`) with zero code changes: `make ontology && make build`, rerun.
    It is the most convincing argument for the architecture and costs nothing now
    that the lifecycle and effects are generic.
 4. **Explanation quality study (M).** The sentences are template-based. A small
@@ -39,7 +39,7 @@ team. ✅ = implemented in this pass.
    `test/test_ontology_model.py` (norm completeness, derogations, dilemmas, every
    repertoire plan satisfies a norm); pySHACL stays an option. "Every Norm has a deontic type and at
    least one `is_involved_in`", "every Derogation has `temporarily_suspends` and
-   `max_duration_sec`", "every AgentAction in the repertoire has a dispatch entry".
+   a maximum duration in config", "every AgentAction in the repertoire has a dispatch entry".
    pySHACL runs as a pytest. Catches the class of bugs found in the audit
    (norm-less plans, unused `deactivates`) before they reach the robot.
 7. **Norm conflict detection at design time (M).** A SPARQL query that finds pairs
@@ -89,6 +89,6 @@ team. ✅ = implemented in this pass.
   events; perception is out of scope (see situation_recognition_options.md).
 - The dilemma mitigation applies the preferred norm's *effect*; it does not
   search for a plan that satisfies both norms (that would be the next step:
-  `ewhr:resolved_by` already names the derogation that removes the conflict).
+  the derogation that removes the conflict is derived from the plans that satisfy the causing norms).
 - Norm states are runtime (in-memory) facts; the OWL files hold the initial
   model. The persisted-run idea (11) closes that gap.
