@@ -4,12 +4,15 @@ WORLD ?= two_aisle.world
 SKIP_TESTS ?= 0
 SITE_MAP ?= site_map
 ROBOT_HOST ?=
+# jazzy on the PC, humble on the robot (taken from the sourced environment)
+ROS_DISTRO ?= jazzy
+ROBOT_WS ?= startover_ws
 SCENARIO ?= s2_emergency_derogation
 SCENARIO_SEC ?= 260
 HEADLESS ?= 0
 HEADLESS_ARG := $(if $(filter 1 true,$(HEADLESS)),headless:=true,headless:=false)
 
-.PHONY: all build ontology test monitor ui ontology-ui sim rviz slam nav clean-sim map-save teleop scenario metrics real-bringup real-slam real-map-save real-mask real-nav real-demo
+.PHONY: all build ontology test monitor ui ontology-ui sim rviz slam nav clean-sim map-save teleop scenario metrics robot-setup deploy real-bringup real-slam real-map-save real-mask real-nav real-demo
 
 all: build clean-sim
 	@echo "Launching simulation and RViz with $(WORLD)..."
@@ -38,9 +41,9 @@ ontology:
 
 build: ontology
 	@if [ -d "$(WORKSPACE_DIR)/src/startover" ]; then \
-		cd "$(WORKSPACE_DIR)" && bash -c "source /opt/ros/jazzy/setup.bash && colcon build --packages-select startover --symlink-install"; \
+		cd "$(WORKSPACE_DIR)" && bash -c "source /opt/ros/$(ROS_DISTRO)/setup.bash && colcon build --packages-select startover --symlink-install"; \
 	else \
-		cd "$(WORKSPACE_DIR)" && bash -c "source /opt/ros/jazzy/setup.bash && colcon build --base-paths . turtlebot3 turtlebot3_simulations --symlink-install"; \
+		cd "$(WORKSPACE_DIR)" && bash -c "source /opt/ros/$(ROS_DISTRO)/setup.bash && colcon build --base-paths . turtlebot3 turtlebot3_simulations --symlink-install"; \
 	fi
 	@if [ "$(SKIP_TESTS)" != "1" ]; then \
 		$(MAKE) test; \
@@ -49,9 +52,9 @@ build: ontology
 test:
 	@echo "Running startover test suite..."
 	@if [ -d "$(WORKSPACE_DIR)/src/startover" ]; then \
-		cd "$(WORKSPACE_DIR)" && bash -c "source /opt/ros/jazzy/setup.bash && ([ -f install/setup.bash ] && source install/setup.bash || true) && colcon test --packages-select startover --return-code-on-test-failure --event-handlers console_direct+ && colcon test-result --test-result-base build/startover --verbose"; \
+		cd "$(WORKSPACE_DIR)" && bash -c "source /opt/ros/$(ROS_DISTRO)/setup.bash && ([ -f install/setup.bash ] && source install/setup.bash || true) && colcon test --packages-select startover --return-code-on-test-failure --event-handlers console_direct+ && colcon test-result --test-result-base build/startover --verbose"; \
 	else \
-		cd "$(WORKSPACE_DIR)" && bash -c "source /opt/ros/jazzy/setup.bash && ([ -f install/setup.bash ] && source install/setup.bash || true) && colcon test --base-paths . --packages-select startover --return-code-on-test-failure --event-handlers console_direct+ && colcon test-result --test-result-base build/startover --verbose"; \
+		cd "$(WORKSPACE_DIR)" && bash -c "source /opt/ros/$(ROS_DISTRO)/setup.bash && ([ -f install/setup.bash ] && source install/setup.bash || true) && colcon test --base-paths . --packages-select startover --return-code-on-test-failure --event-handlers console_direct+ && colcon test-result --test-result-base build/startover --verbose"; \
 	fi
 
 clean-sim:
@@ -74,10 +77,10 @@ map-save:
 	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && ros2 run nav2_map_server map_saver_cli -f $(PKG_DIR)/maps/warehouse_map --ros-args -p use_sim_time:=true"
 
 teleop:
-	bash -c "export TURTLEBOT3_MODEL=burger && source /opt/ros/jazzy/setup.bash && ros2 run turtlebot3_teleop teleop_keyboard --ros-args -r /cmd_vel:=/cmd_vel_teleop"
+	bash -c "export TURTLEBOT3_MODEL=burger && source /opt/ros/$(ROS_DISTRO)/setup.bash && ros2 run turtlebot3_teleop teleop_keyboard --ros-args -r /cmd_vel:=/cmd_vel_teleop"
 
 ontology-ui:
-	bash -c "source /opt/ros/jazzy/setup.bash && source $(WORKSPACE_DIR)/install/setup.bash && ros2 run startover ontology_ui_server"
+	bash -c "source /opt/ros/$(ROS_DISTRO)/setup.bash && source $(WORKSPACE_DIR)/install/setup.bash && ros2 run startover ontology_ui_server"
 
 monitor:
 	python3 $(PKG_DIR)/scripts/monitor.py
@@ -93,6 +96,14 @@ scenario:
 # Norm-compliance metrics of the newest run log (~/.ros/ewhr_runs), or RUNS="a.jsonl b.jsonl"
 metrics:
 	python3 $(PKG_DIR)/scripts/run_metrics.py $(RUNS)
+
+# ── Humble robot (docs/real_robot_runbook.md): only logic moves after setup ──
+# usage: make robot-setup|deploy ROBOT_HOST=ubuntu@<robot-ip>
+robot-setup: ontology
+	bash $(PKG_DIR)/scripts/deploy_robot.sh setup "$(ROBOT_HOST)" "$(ROBOT_WS)"
+
+deploy: ontology
+	bash $(PKG_DIR)/scripts/deploy_robot.sh deploy "$(ROBOT_HOST)" "$(ROBOT_WS)"
 
 # ── Real TurtleBot3 Burger (ROADMAP Phases 10/14, see docs/real_robot_runbook.md) ──
 real-bringup:

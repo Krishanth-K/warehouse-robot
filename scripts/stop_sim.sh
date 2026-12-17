@@ -3,7 +3,7 @@
 # Matches by full command line, so unrelated python3 or ROS processes are left alone
 # (the old `make clean-sim` ran `killall -9 python3`).
 set -u
-PATTERN='ros2 launch startover|/install/startover/lib/startover/|/opt/ros/jazzy/lib/(ros_gz_bridge|ros_gz_sim|nav2_[a-z_]+|robot_state_publisher|slam_toolbox|turtlebot3_node)/|gz sim |gz_sim_vendor|ruby .*gz sim|rviz2'
+PATTERN='ros2 launch startover|/install/startover/lib/startover/|/opt/ros/[a-z]+/lib/(ros_gz_bridge|ros_gz_sim|nav2_[a-z_]+|robot_state_publisher|slam_toolbox|turtlebot3_node)/|gz sim |gz_sim_vendor|ruby .*gz sim|rviz2'
 
 list() { pgrep -f -a -- "$PATTERN" | grep -v -- "stop_sim.sh" || true; }
 

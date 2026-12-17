@@ -15,11 +15,15 @@ from launch.actions import DeclareLaunchArgument
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from startover.distro import TURTLEBOT3_USES_STAMPED
 
 
 def generate_launch_description():
     ui = LaunchConfiguration('ui')
-    common = {'output': 'screen', 'emulate_tty': True, 'parameters': [{'use_sim_time': False, 'cmd_vel_stamped': True}]}
+    common = {
+        'output': 'screen', 'emulate_tty': True,
+        'parameters': [{'use_sim_time': False, 'cmd_vel_stamped': TURTLEBOT3_USES_STAMPED}],
+    }
     return LaunchDescription([
         DeclareLaunchArgument('ui', default_value='true', description='Also start the web dashboard server'),
         Node(package='startover', executable='cmd_vel_filter_node', **common),

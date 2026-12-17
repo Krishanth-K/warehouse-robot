@@ -23,6 +23,7 @@ from geometry_msgs.msg import Twist, TwistStamped
 from std_msgs.msg import Bool
 from nav2_msgs.msg import SpeedLimit
 from sensor_msgs.msg import LaserScan
+from startover.distro import TURTLEBOT3_USES_STAMPED
 
 # Distance (m) at which the E-stop kicks in (front arc, ±30 indices)
 ESTOP_DIST   = 0.35   # hard emergency stop — ~robot radius + margin
@@ -40,8 +41,12 @@ class CmdVelFilter(Node):
         # ── Inputs ──────────────────────────────────────────────────────
         # Nav2 output (Twist)
         self.create_subscription(Twist,        '/cmd_vel_nav',    self.twist_cb,         10)
-        # teleop_keyboard in ROS 2 Jazzy (TwistStamped)
-        self.create_subscription(TwistStamped, '/cmd_vel_teleop', self.twist_stamped_cb, 10)
+        # teleop_keyboard: TwistStamped on Jazzy, Twist on Humble
+        if TURTLEBOT3_USES_STAMPED:
+            self.create_subscription(
+                TwistStamped, '/cmd_vel_teleop', self.twist_stamped_cb, 10)
+        else:
+            self.create_subscription(Twist, '/cmd_vel_teleop', self.twist_cb, 10)
         # Ontology speed cap (nav2_msgs/SpeedLimit, same message Nav2's controller reads)
         self.create_subscription(SpeedLimit,   '/speed_limit',    self.limit_cb,         10)
         # Ontology hard-stop veto
@@ -51,18 +56,18 @@ class CmdVelFilter(Node):
         self.create_subscription(LaserScan, '/scan', self.scan_cb, qos_profile_sensor_data)
 
         # ── Output ──────────────────────────────────────────────────────
-        # The real Jazzy TurtleBot3 takes TwistStamped; the Gazebo bridge takes Twist
+        # The real Jazzy TurtleBot3 takes TwistStamped; Humble and Gazebo take Twist
         self.stamped = self.declare_parameter('cmd_vel_stamped', False).value
         self.pub = self.create_publisher(
             TwistStamped if self.stamped else Twist, '/cmd_vel', 10)
 
         self.get_logger().info(
             "CmdVel Filter started:\n"
-            "  /cmd_vel_nav (Twist) + /cmd_vel_teleop (TwistStamped)\n"
+            "  /cmd_vel_nav (Twist) + /cmd_vel_teleop\n"
             "  → speed limit via /speed_limit\n"
             "  → hard stop via /ontology_veto\n"
             "  → LiDAR E-stop < 0.35 m\n"
-            "  → /cmd_vel → Gazebo"
+            "  → /cmd_vel"
         )
 
     # ── Speed limit ────────────────────────────────────────────────────

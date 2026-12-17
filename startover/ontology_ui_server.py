@@ -241,7 +241,7 @@ class OntologyUIServer(Node):
         self.loop = asyncio.new_event_loop()
         asyncio.set_event_loop(self.loop)
 
-        async def handler(websocket):
+        async def handler(websocket, path=None):
             STATE.connected_clients.add(websocket)
             try:
                 await websocket.send(json.dumps(STATE.get_full_state()))
