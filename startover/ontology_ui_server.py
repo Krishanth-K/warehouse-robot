@@ -19,7 +19,7 @@ import os
 import threading
 
 import rclpy
-from geometry_msgs.msg import Twist
+from geometry_msgs.msg import Twist, TwistStamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from nav2_msgs.msg import SpeedLimit
@@ -102,7 +102,11 @@ class OntologyUIServer(Node):
         )
         self.create_subscription(String, "/active_situation", self.situation_cb, 10)
         self.create_subscription(Odometry, "/odom", self.odom_cb, 10)
-        self.create_subscription(Twist, "/cmd_vel", self.cmd_vel_cb, 10)
+        if self.declare_parameter("cmd_vel_stamped", False).value:
+            self.create_subscription(
+                TwistStamped, "/cmd_vel", lambda m: self.cmd_vel_cb(m.twist), 10)
+        else:
+            self.create_subscription(Twist, "/cmd_vel", self.cmd_vel_cb, 10)
         self.create_subscription(SpeedLimit, "/speed_limit", self.speed_limit_cb, 10)
         self.create_subscription(Bool, "/ontology_veto", self.veto_cb, 10)
         self.create_subscription(String, "/ontology/explanation", self.explanation_cb, 10)

@@ -18,6 +18,7 @@ Output: /cmd_vel  →  ros_gz_bridge  →  Gazebo DiffDrive plugin
 import math
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from geometry_msgs.msg import Twist, TwistStamped
 from std_msgs.msg import Bool
 from nav2_msgs.msg import SpeedLimit
@@ -46,10 +47,14 @@ class CmdVelFilter(Node):
         # Ontology hard-stop veto
         self.create_subscription(Bool,         '/ontology_veto',  self.veto_cb,          10)
         # LiDAR for independent emergency stop
-        self.create_subscription(LaserScan,    '/scan',           self.scan_cb,          10)
+        # Sensor QoS also receives a best-effort LiDAR driver
+        self.create_subscription(LaserScan, '/scan', self.scan_cb, qos_profile_sensor_data)
 
         # ── Output ──────────────────────────────────────────────────────
-        self.pub = self.create_publisher(Twist, '/cmd_vel', 10)
+        # The real Jazzy TurtleBot3 takes TwistStamped; the Gazebo bridge takes Twist
+        self.stamped = self.declare_parameter('cmd_vel_stamped', False).value
+        self.pub = self.create_publisher(
+            TwistStamped if self.stamped else Twist, '/cmd_vel', 10)
 
         self.get_logger().info(
             "CmdVel Filter started:\n"
@@ -126,10 +131,20 @@ class CmdVelFilter(Node):
             speed = math.copysign(self.speed_limit, speed)
         limited.linear.x  = speed
         limited.angular.z = twist.angular.z
-        self.pub.publish(limited)
+        self._publish(limited)
 
     def _publish_stop(self):
-        self.pub.publish(Twist())  # all zeros
+        self._publish(Twist())  # all zeros
+
+    def _publish(self, twist: Twist):
+        if not self.stamped:
+            self.pub.publish(twist)
+            return
+        msg = TwistStamped()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id = 'base_link'
+        msg.twist = twist
+        self.pub.publish(msg)
 
 
 def main(args=None):

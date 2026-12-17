@@ -19,7 +19,7 @@ from launch_ros.actions import Node
 
 def generate_launch_description():
     ui = LaunchConfiguration('ui')
-    common = {'output': 'screen', 'emulate_tty': True, 'parameters': [{'use_sim_time': False}]}
+    common = {'output': 'screen', 'emulate_tty': True, 'parameters': [{'use_sim_time': False, 'cmd_vel_stamped': True}]}
     return LaunchDescription([
         DeclareLaunchArgument('ui', default_value='true', description='Also start the web dashboard server'),
         Node(package='startover', executable='cmd_vel_filter_node', **common),
