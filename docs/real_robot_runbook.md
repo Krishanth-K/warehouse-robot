@@ -16,14 +16,13 @@ stack itself, and the two never need to talk to each other. Where the text below
 says "laptop" for Nav2 or the ontology nodes, run them on the Pi instead.
 
 ```
-# first time, or after changing launch files, config or dependencies
-make robot-setup ROBOT_HOST=ubuntu@<robot-ip>
-# everyday: Python code and ontology only
-make deploy ROBOT_HOST=ubuntu@<robot-ip>
-# on the Pi
-source ~/startover_ws/install/setup.bash && cd ~/startover_ws/src/startover
-make real-nav ROS_DISTRO=humble     # and make real-demo in a second terminal
+make robot          # copy code, build on the robot, start the driver, drive with the keyboard
+make robot-demo     # same, but Nav2 + ontology (refuses until the site is calibrated)
+make robot-check    # start the driver, test LiDAR and motors, stop (no movement)
+make robot-stop     # stop anything left running on the robot
+make robot-setup    # first time, or after changing launch files, config or dependencies
 ```
+Add `ROBOT_HOST=ubuntu@<ip>` if the robot's address changes. The password is asked once per command.
 Humble versions of the Nav2 settings and navigation launch are in `humble/`;
 `robot-setup` puts them on the robot. Use a different `ROS_DOMAIN_ID` on the PC
 than the robot's (30), so a simulation can never command the real robot.
