@@ -21,7 +21,7 @@ excludes=(--exclude '.git' --exclude '__pycache__' --exclude '*.pyc' --exclude '
           --exclude '/launch/launch_sim.launch.py' --exclude '/config/turtlebot3_burger_bridge.yaml'
           --exclude '/config/nav2_params.yaml' --exclude '/launch/navigation.launch.py'
           --exclude '/config/site_overrides.yaml' --exclude '/maps/site_map*' --exclude '/humble'
-          --exclude '/test' --exclude '/scenarios')
+          --exclude '/test' --exclude '/scenarios' --exclude '/real_maps')
 
 if [ -n "${DEPLOY_DEST_DIR:-}" ]; then
     mkdir -p "$DEPLOY_DEST_DIR/config" "$DEPLOY_DEST_DIR/launch"

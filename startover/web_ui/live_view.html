@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Robot live view</title>
+<style>
+  :root { --bg:#12161c; --panel:#1b212b; --line:#2c3644; --text:#d8dee9; --dim:#8893a4; --accent:#4fc3f7; --ok:#66bb6a; --bad:#ef5350; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:14px system-ui, sans-serif; }
+  #bar { display:flex; gap:10px; align-items:center; padding:8px 12px; background:var(--panel); border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  button { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 12px; cursor:pointer; font:inherit; }
+  button:hover { border-color:var(--accent); }
+  button.on { background:var(--accent); color:#06222e; border-color:var(--accent); }
+  label { color:var(--dim); display:flex; gap:4px; align-items:center; }
+  #status { margin-left:auto; color:var(--dim); font-variant-numeric:tabular-nums; }
+  #dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--bad); margin-right:6px; }
+  #dot.live { background:var(--ok); }
+  #wrap { position:absolute; top:46px; left:0; right:0; bottom:0; }
+  canvas { width:100%; height:100%; display:block; cursor:crosshair; }
+  #hint { position:absolute; left:12px; bottom:10px; color:var(--dim); background:rgba(18,22,28,.8); padding:4px 8px; border-radius:6px; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <button id="m-view" class="on">Pan</button>
+  <button id="m-pose">Set start pose</button>
+  <button id="m-goal">Send goal</button>
+  <label><input type="checkbox" id="follow" checked> follow robot</label>
+  <span id="status"><span id="dot"></span><span id="txt">connecting…</span></span>
+</div>
+<div id="wrap"><canvas id="c"></canvas><div id="hint"></div></div>
+<script>
+const canvas = document.getElementById('c'), ctx = canvas.getContext('2d');
+const txt = document.getElementById('txt'), dot = document.getElementById('dot'), hint = document.getElementById('hint');
+let mapInfo = null, mapCanvas = null, frame = null, pose = null, mode = 'view';
+let view = { x: 0, y: 0, scale: 40 };           // world centre (m) and pixels per metre
+let drag = null, lastScanCount = 0, lastT = performance.now(), scanHz = 0;
+
+const HINTS = {
+  view: 'Drag to pan, scroll to zoom.',
+  pose: 'Press where the robot really is, drag towards the direction it faces, release.',
+  goal: 'Press the destination, drag towards the heading wanted there, release. The robot starts navigating.',
+};
+function setMode(m) {
+  mode = m;
+  for (const k of ['view', 'pose', 'goal']) document.getElementById('m-' + k).classList.toggle('on', k === m);
+  hint.textContent = HINTS[m];
+}
+for (const k of ['view', 'pose', 'goal']) document.getElementById('m-' + k).onclick = () => setMode(k);
+setMode('view');
+
+function resize() {
+  const r = canvas.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  canvas.width = r.width * d; canvas.height = r.height * d;
+}
+window.addEventListener('resize', resize); resize();
+
+const toScreen = (x, y) => [canvas.width / 2 + (x - view.x) * view.scale, canvas.height / 2 - (y - view.y) * view.scale];
+const toWorld = (px, py) => [view.x + (px - canvas.width / 2) / view.scale, view.y - (py - canvas.height / 2) / view.scale];
+
+// ── Data from the robot ────────────────────────────────────────────
+function buildMap(m) {
+  const bytes = Uint8Array.from(atob(m.data), c => c.charCodeAt(0));
+  const off = document.createElement('canvas'); off.width = m.w; off.height = m.h;
+  const octx = off.getContext('2d'), img = octx.createImageData(m.w, m.h);
+  // data row 0 is the lowest y, which is what drawImage under the flipped transform expects
+  for (let i = 0; i < bytes.length; i++) {
+    const v = bytes[i], o = i * 4;
+    const g = v === 255 ? 52 : v >= 65 ? 235 : v <= 25 ? 22 : 110;
+    img.data[o] = g; img.data[o + 1] = v === 255 ? 58 : g; img.data[o + 2] = v === 255 ? 66 : g; img.data[o + 3] = 255;
+  }
+  octx.putImageData(img, 0, 0);
+  mapInfo = m; mapCanvas = off;
+}
+
+let ws;
+function connect() {
+  ws = new WebSocket('ws://' + location.hostname + ':8083');
+  ws.onopen = () => { txt.textContent = 'connected, waiting for data…'; };
+  ws.onclose = () => { dot.classList.remove('live'); txt.textContent = 'disconnected, retrying…'; setTimeout(connect, 1500); };
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.type === 'map') { buildMap(m); return; }
+    frame = m;
+    if (m.pose) { pose = m.pose; if (document.getElementById('follow').checked) { view.x = pose.x; view.y = pose.y; } }
+    const now = performance.now();
+    if (now - lastT > 1000) { scanHz = (m.scan_count - lastScanCount) * 1000 / (now - lastT); lastScanCount = m.scan_count; lastT = now; }
+    dot.classList.toggle('live', scanHz > 1);
+    const p = pose ? `${pose.frame}: x ${pose.x.toFixed(2)}  y ${pose.y.toFixed(2)}  yaw ${(pose.yaw * 180 / Math.PI).toFixed(0)}°` : 'no pose yet';
+    txt.textContent = `LiDAR ${scanHz.toFixed(1)} Hz · ${mapInfo ? 'map ' + mapInfo.w + '×' + mapInfo.h : 'no map'} · ${p}`;
+  };
+}
+connect();
+
+// ── Drawing ────────────────────────────────────────────────────────
+function draw() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#12161c'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const s = view.scale, d = window.devicePixelRatio || 1;
+  ctx.setTransform(s, 0, 0, -s, canvas.width / 2 - view.x * s, canvas.height / 2 + view.y * s);
+
+  // grid, every metre
+  ctx.lineWidth = 1 / s; ctx.strokeStyle = '#1d2430'; ctx.beginPath();
+  const [x0, y1] = toWorld(0, 0), [x1, y0] = toWorld(canvas.width, canvas.height);
+  for (let x = Math.floor(x0); x <= x1; x++) { ctx.moveTo(x, y0); ctx.lineTo(x, y1); }
+  for (let y = Math.floor(y0); y <= y1; y++) { ctx.moveTo(x0, y); ctx.lineTo(x1, y); }
+  ctx.stroke();
+
+  if (mapCanvas) {
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(mapCanvas, mapInfo.ox, mapInfo.oy, mapInfo.w * mapInfo.res, mapInfo.h * mapInfo.res);
+  }
+  if (frame && frame.path && frame.path.length) {
+    ctx.strokeStyle = '#ffb74d'; ctx.lineWidth = 3 / s; ctx.beginPath();
+    frame.path.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
+  }
+  if (pose && frame && frame.scan) {
+    const c = Math.cos(pose.yaw), sn = Math.sin(pose.yaw), sc = frame.scan;
+    ctx.fillStyle = '#4fc3f7';
+    const r = 2.2 / s;
+    for (let i = 0; i < sc.r.length; i++) {
+      const rg = sc.r[i]; if (!rg) continue;
+      const a = sc.a0 + i * sc.da, px = rg * Math.cos(a), py = rg * Math.sin(a);
+      ctx.fillRect(pose.x + c * px - sn * py - r / 2, pose.y + sn * px + c * py - r / 2, r, r);
+    }
+  }
+  if (pose) {          // robot: circle of the Burger's radius plus a heading line
+    ctx.lineWidth = 2 / s; ctx.strokeStyle = '#66bb6a'; ctx.fillStyle = 'rgba(102,187,106,.25)';
+    ctx.beginPath(); ctx.arc(pose.x, pose.y, 0.11, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(pose.x, pose.y);
+    ctx.lineTo(pose.x + 0.2 * Math.cos(pose.yaw), pose.y + 0.2 * Math.sin(pose.yaw)); ctx.stroke();
+  }
+  if (drag && mode !== 'view') {   // arrow being placed
+    ctx.strokeStyle = mode === 'goal' ? '#ef5350' : '#ffee58'; ctx.lineWidth = 3 / s;
+    ctx.beginPath(); ctx.moveTo(drag.wx, drag.wy); ctx.lineTo(drag.cx, drag.cy); ctx.stroke();
+  }
+  requestAnimationFrame(draw);
+}
+draw();
+
+// ── Mouse ──────────────────────────────────────────────────────────
+const evPos = e => { const r = canvas.getBoundingClientRect(), d = window.devicePixelRatio || 1; return [(e.clientX - r.left) * d, (e.clientY - r.top) * d]; };
+canvas.addEventListener('mousedown', e => {
+  const [px, py] = evPos(e), [wx, wy] = toWorld(px, py);
+  drag = { px, py, wx, wy, cx: wx, cy: wy, vx: view.x, vy: view.y };
+});
+window.addEventListener('mousemove', e => {
+  if (!drag) return;
+  const [px, py] = evPos(e);
+  if (mode === 'view') {
+    document.getElementById('follow').checked = false;
+    view.x = drag.vx - (px - drag.px) / view.scale; view.y = drag.vy + (py - drag.py) / view.scale;
+  } else { [drag.cx, drag.cy] = toWorld(px, py); }
+});
+window.addEventListener('mouseup', () => {
+  if (drag && mode !== 'view' && ws && ws.readyState === 1) {
+    const yaw = Math.hypot(drag.cx - drag.wx, drag.cy - drag.wy) > 0.05 ? Math.atan2(drag.cy - drag.wy, drag.cx - drag.wx) : 0;
+    ws.send(JSON.stringify({ type: mode === 'goal' ? 'goal' : 'initialpose', x: drag.wx, y: drag.wy, yaw }));
+    hint.textContent = (mode === 'goal' ? 'Goal sent.' : 'Start pose sent.') + ' ' + HINTS[mode];
+    if (mode === 'pose') setMode('view');
+  }
+  drag = null;
+});
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const [px, py] = evPos(e), [wx, wy] = toWorld(px, py);
+  view.scale = Math.min(400, Math.max(5, view.scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+  const [nx, ny] = toWorld(px, py);
+  if (!document.getElementById('follow').checked) { view.x += wx - nx; view.y += wy - ny; }
+}, { passive: false });
+</script>
+</body>
+</html>

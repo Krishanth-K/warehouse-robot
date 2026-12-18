@@ -62,6 +62,39 @@ Calibrate the real site first (docs/real_robot_runbook.md, steps 2–3); otherwi
 drives to simulation coordinates. Use a different `ROS_DOMAIN_ID` on the PC than 30 so a
 simulation can never command the real robot.
 
+## Driving the robot from the laptop (one command each)
+After `make deploy`, these run from the PC. Each opens an ssh session to the robot and runs
+`scripts/robot_session.sh` there. Everything runs on the robot (Humble); the laptop only
+types keys and shows a browser window, so no ROS crosses between Jazzy and Humble.
+
+| Command | What it does |
+|---|---|
+| `make map [MAP=name]` | Map the room: starts the driver (if not already running), SLAM, the velocity filter, the live window, and keyboard teleop. Drive with W/S/A/D, press **Q** when the map looks complete; it asks to save it as `MAP` (default `site_map`). |
+| `make navigate [MAP=name] [ONTOLOGY=1]` | Start navigation on a saved map: driver, Nav2, velocity filter, live window, keyboard teleop. In the window press *Set start pose* (drag towards where the robot faces), then *Send goal*. `ONTOLOGY=1` also runs the ontology nodes and dashboard (needs the site calibrated). |
+| `make real-teleop` | Only the keyboard (W/S/A/D, space = stop, Q = quit). Use it while `make navigate` is running in another terminal. |
+| `make view` | Open the live window (the page is `http://<robot-ip>:8082`). `map` and `navigate` open it for you. |
+| `make real-map-save [MAP=name]` | Save the map of a mapping session that is still running (from a second terminal). |
+| `make maps` / `make real-maps` | List saved maps / copy them from the robot into `real_maps/` here. |
+
+The live window shows the LiDAR scan, the map as it grows, the robot and the planned path,
+live. It sends only start poses and goals; it cannot drive.
+
+**Keyboard overrides navigation.** Teleop goes through `cmd_vel_filter_node` on `/cmd_vel_teleop`
+(speed limit, ontology veto and LiDAR E-stop still apply). While a key is held, and for 1 s
+after, `/cmd_vel_nav` is ignored; then Nav2 carries on towards its goal. Nothing is sent
+while no key is pressed. Teleop speed is capped at 0.15 m/s.
+
+**Maps.** Saved on the robot in `~/startover_ws/real_maps/` (outside the deployed tree, so
+`make deploy` never touches them) and copied to `real_maps/` here after `make map`, so they
+can be committed. Saving over an existing name first keeps the old one as `name.<date>`.
+`navigate` makes an empty keepout mask (`name_keepout`) when there is none; to restrict an
+area later use `make real-mask`. The robot's AMCL starts at (0, 0), so set the start pose in
+the window if it is not where mapping began.
+
+The session starts only what is not already running (the driver, the filter, the live
+view) and on exit stops only what it started. If `make map` is cut off (Wi-Fi loss) the
+map is lost unless saved; the LiDAR keeps spinning either way (see below).
+
 ## Hardware facts learned the hard way
 - Continuous beeping = low battery; the OpenCR then disables the motors and the driver logs
   `Failed connection with Devices` / `no status packet`. A full 3S battery reads ≈12.3–12.6 V.

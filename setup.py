@@ -37,7 +37,9 @@ setup(
             'situation_node = startover.situation_node:main',
             'marker_event_node = startover.marker_event_node:main',
             'cmd_vel_filter_node = startover.cmd_vel_filter_node:main',
+            'scan_resampler_node = startover.scan_resampler_node:main',
             'ontology_ui_server = startover.ontology_ui_server:main',
+            'live_view_server = startover.live_view_server:main',
         ],
     },
 )

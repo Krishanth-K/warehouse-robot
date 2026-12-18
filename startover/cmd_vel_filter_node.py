@@ -6,6 +6,8 @@ Velocity gatekeeper between teleop/Nav2 and the Gazebo DiffDrive plugin.
 Responsibilities:
   1. Accept Twist from Nav2      on /cmd_vel_nav    (plain Twist)
   2. Accept TwistStamped from    /cmd_vel_teleop    (ROS 2 Jazzy turtlebot3_teleop)
+     (Twist on Humble). Teleop OVERRIDES Nav2: while teleop commands keep
+     arriving (and for TELEOP_HOLD seconds after), /cmd_vel_nav is ignored.
   3. Apply a configurable speed limit from /speed_limit (set by ontology)
   4. HARD STOP: when /ontology_veto = True, zero ALL outgoing velocity
      regardless of what teleop or Nav2 commands.
@@ -28,6 +30,9 @@ from startover.distro import TURTLEBOT3_USES_STAMPED
 # Distance (m) at which the E-stop kicks in (front arc, ±30 indices)
 ESTOP_DIST   = 0.35   # hard emergency stop — ~robot radius + margin
 SLOW_DIST    = 0.80   # already handled by ontology, but double-checked here
+# After a teleop command, Nav2's commands are ignored for this long (s), so a
+# human on the keyboard always overrides navigation. Navigation resumes after.
+TELEOP_HOLD  = 1.0
 
 
 class CmdVelFilter(Node):
@@ -37,16 +42,17 @@ class CmdVelFilter(Node):
         self.max_speed    = 0.22   # reference for percentage limits
         self.veto_active  = False  # ontology hard-stop flag
         self.estop_active = False  # LiDAR emergency stop flag
+        self.last_teleop  = None   # time of the last teleop command (human override)
 
         # ── Inputs ──────────────────────────────────────────────────────
         # Nav2 output (Twist)
-        self.create_subscription(Twist,        '/cmd_vel_nav',    self.twist_cb,         10)
+        self.create_subscription(Twist,        '/cmd_vel_nav',    self.nav_cb,           10)
         # teleop_keyboard: TwistStamped on Jazzy, Twist on Humble
         if TURTLEBOT3_USES_STAMPED:
             self.create_subscription(
-                TwistStamped, '/cmd_vel_teleop', self.twist_stamped_cb, 10)
+                TwistStamped, '/cmd_vel_teleop', self.teleop_stamped_cb, 10)
         else:
-            self.create_subscription(Twist, '/cmd_vel_teleop', self.twist_cb, 10)
+            self.create_subscription(Twist, '/cmd_vel_teleop', self.teleop_cb, 10)
         # Ontology speed cap (nav2_msgs/SpeedLimit, same message Nav2's controller reads)
         self.create_subscription(SpeedLimit,   '/speed_limit',    self.limit_cb,         10)
         # Ontology hard-stop veto
@@ -115,11 +121,22 @@ class CmdVelFilter(Node):
             self.get_logger().info("[Filter] LiDAR E-stop cleared — path is open")
 
     # ── Velocity callbacks ─────────────────────────────────────────────
-    def twist_stamped_cb(self, msg: TwistStamped):
-        self._apply_and_publish(msg.twist)
+    def teleop_stamped_cb(self, msg: TwistStamped):
+        self.teleop_cb(msg.twist)
 
-    def twist_cb(self, msg: Twist):
+    def teleop_cb(self, msg: Twist):
+        self.last_teleop = self.get_clock().now()
         self._apply_and_publish(msg)
+
+    def nav_cb(self, msg: Twist):
+        if self.teleop_active():
+            return  # the human is driving
+        self._apply_and_publish(msg)
+
+    def teleop_active(self) -> bool:
+        if self.last_teleop is None:
+            return False
+        return (self.get_clock().now() - self.last_teleop).nanoseconds < TELEOP_HOLD * 1e9
 
     # ── Core logic ─────────────────────────────────────────────────────
     def _apply_and_publish(self, twist: Twist):

@@ -1,10 +1,10 @@
 import os
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
 from launch.substitutions import LaunchConfiguration
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch_ros.actions import Node
+from launch_ros.actions import Node, SetRemap
 from ament_index_python.packages import get_package_share_directory
 
 def generate_launch_description():
@@ -23,6 +23,13 @@ def generate_launch_description():
         default_value=default_params_file,
         description='Full path to the ROS2 parameters file to use for the slam_toolbox node')
 
+    # The real lidar's beam count varies per scan, which slam_toolbox rejects; the robot
+    # session feeds it the fixed-size /scan_fixed from scan_resampler_node instead.
+    declare_scan_topic = DeclareLaunchArgument(
+        'scan_topic',
+        default_value='/scan',
+        description='Scan topic slam_toolbox reads (/scan_fixed on the real robot)')
+
     slam_toolbox_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource([os.path.join(
             get_package_share_directory('slam_toolbox'), 'launch', 'online_async_launch.py'
@@ -34,5 +41,7 @@ def generate_launch_description():
     return LaunchDescription([
         declare_use_sim_time_argument,
         declare_params_file_cmd,
-        slam_toolbox_launch
+        declare_scan_topic,
+        GroupAction([SetRemap(src='/scan', dst=LaunchConfiguration('scan_topic')),
+                     slam_toolbox_launch]),
     ])
