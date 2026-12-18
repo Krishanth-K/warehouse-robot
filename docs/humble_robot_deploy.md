@@ -50,12 +50,14 @@ python3 -m pip install --user owlready2 websockets
 Then `make deploy`. The robot's TurtleBot3 driver is built separately in `~/turtlebot3_ws`
 (Humble) and its `.bashrc` sets `ROS_DOMAIN_ID=30`, `TURTLEBOT3_MODEL=burger`, `LDS_MODEL=LDS-03`.
 
-## Running on the robot (over `ssh ubuntu@<ip>`, Humble sourced, domain 30)
+## Running on the robot (over `ssh ubuntu@<ip>`, then `cd ~/startover_ws/src/startover`)
 ```
-ros2 launch turtlebot3_bringup robot.launch.py        # driver + LiDAR
-cd ~/startover_ws/src/startover && make real-nav      # Nav2   (after calibrating the site)
-make real-demo                                        # ontology nodes + dashboard
+make real        # driver + LiDAR = ros2 launch turtlebot3_bringup robot.launch.py; Ctrl+C stops
+make real-nav    # Nav2   (after calibrating the site)
+make real-demo   # ontology nodes + dashboard
 ```
+Each runs in its own terminal. Restart them after a `make deploy` so they pick up the new code.
+From the PC, `make real-bringup` runs `make real` on the robot over ssh.
 Calibrate the real site first (docs/real_robot_runbook.md, steps 2–3); otherwise the mission
 drives to simulation coordinates. Use a different `ROS_DOMAIN_ID` on the PC than 30 so a
 simulation can never command the real robot.

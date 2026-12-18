@@ -7,12 +7,14 @@ ROBOT_HOST ?= ubuntu@10.187.40.102
 # jazzy on the PC, humble on the robot (taken from the sourced environment)
 ROS_DISTRO ?= jazzy
 ROBOT_WS ?= startover_ws
+# the robot's TurtleBot3 driver workspace (Humble)
+TB3_WS ?= $(HOME)/turtlebot3_ws
 SCENARIO ?= s2_emergency_derogation
 SCENARIO_SEC ?= 260
 HEADLESS ?= 0
 HEADLESS_ARG := $(if $(filter 1 true,$(HEADLESS)),headless:=true,headless:=false)
 
-.PHONY: all build ontology test monitor ui ontology-ui sim rviz slam nav clean-sim map-save teleop scenario metrics deploy real-bringup real-slam real-map-save real-mask real-nav real-demo
+.PHONY: all build ontology test monitor ui ontology-ui sim rviz slam nav clean-sim map-save teleop scenario metrics deploy real real-bringup real-slam real-map-save real-mask real-nav real-demo
 
 all: build clean-sim
 	@echo "Launching simulation and RViz with $(WORLD)..."
@@ -104,13 +106,18 @@ deploy: ontology
 	bash $(PKG_DIR)/scripts/deploy_robot.sh "$(ROBOT_HOST)" "$(ROBOT_WS)"
 
 # ── Real TurtleBot3 Burger (ROADMAP Phases 10/14, see docs/real_robot_runbook.md) ──
+# make real: run ON THE ROBOT. The TurtleBot3 driver + LiDAR, i.e.
+#   ros2 launch turtlebot3_bringup robot.launch.py
+# Ctrl+C stops it. Override: make real ROS_DOMAIN_ID=.. TURTLEBOT3_MODEL=.. LDS_MODEL=..
+real:
+	@bash -c "source /opt/ros/$(ROS_DISTRO)/setup.bash && source $(TB3_WS)/install/setup.bash && \
+		export ROS_DOMAIN_ID=$${ROS_DOMAIN_ID:-30} TURTLEBOT3_MODEL=$${TURTLEBOT3_MODEL:-burger} LDS_MODEL=$${LDS_MODEL:-LDS-03} && \
+		echo \"Starting robot driver (domain $$ROS_DOMAIN_ID, $$TURTLEBOT3_MODEL, $$LDS_MODEL)\" && \
+		exec ros2 launch turtlebot3_bringup robot.launch.py"
+
+# From the PC: the same, over ssh (needs the code deployed first: make deploy)
 real-bringup:
-	@if [ -n "$(ROBOT_HOST)" ]; then \
-		ssh -t $(ROBOT_HOST) "bash -lc 'export TURTLEBOT3_MODEL=burger; ros2 launch turtlebot3_bringup robot.launch.py'"; \
-	else \
-		echo "On the robot (Raspberry Pi) run:  export TURTLEBOT3_MODEL=burger && ros2 launch turtlebot3_bringup robot.launch.py"; \
-		echo "(or: make real-bringup ROBOT_HOST=ubuntu@<robot-ip>)"; \
-	fi
+	ssh -t $(ROBOT_HOST) "cd ~/$(ROBOT_WS)/src/startover && make real"
 
 real-slam:
 	bash -c "source $(WORKSPACE_DIR)/install/setup.bash && ros2 launch startover slam.launch.py use_sim_time:=false"
