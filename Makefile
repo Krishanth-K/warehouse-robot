@@ -12,7 +12,7 @@ SCENARIO_SEC ?= 260
 HEADLESS ?= 0
 HEADLESS_ARG := $(if $(filter 1 true,$(HEADLESS)),headless:=true,headless:=false)
 
-.PHONY: all build ontology test monitor ui ontology-ui sim rviz slam nav clean-sim map-save teleop scenario metrics robot robot-demo robot-check robot-stop robot-setup deploy real-bringup real-slam real-map-save real-mask real-nav real-demo
+.PHONY: all build ontology test monitor ui ontology-ui sim rviz slam nav clean-sim map-save teleop scenario metrics deploy real-bringup real-slam real-map-save real-mask real-nav real-demo
 
 all: build clean-sim
 	@echo "Launching simulation and RViz with $(WORLD)..."
@@ -97,31 +97,11 @@ scenario:
 metrics:
 	python3 $(PKG_DIR)/scripts/run_metrics.py $(RUNS)
 
-# ── Humble robot (docs/real_robot_runbook.md) ──
-# One command does it all: copy the code, build on the robot, start the driver, drive.
-#   make robot         deploy + driver + keyboard teleop (Q / Ctrl+C stops everything)
-#   make robot-demo    deploy + driver + Nav2 + ontology (refuses until the site is calibrated)
-#   make robot-check   deploy + start the driver, test LiDAR/motors, stop (no movement)
-#   make robot-stop    stop anything left running on the robot
-# Different robot address: make robot ROBOT_HOST=ubuntu@<ip>
-robot: ontology
-	bash $(PKG_DIR)/scripts/deploy_robot.sh go "$(ROBOT_HOST)" "$(ROBOT_WS)" teleop
-
-robot-demo: ontology
-	bash $(PKG_DIR)/scripts/deploy_robot.sh go "$(ROBOT_HOST)" "$(ROBOT_WS)" demo
-
-robot-check: ontology
-	bash $(PKG_DIR)/scripts/deploy_robot.sh go "$(ROBOT_HOST)" "$(ROBOT_WS)" check
-
-robot-stop:
-	bash $(PKG_DIR)/scripts/deploy_robot.sh stop "$(ROBOT_HOST)" "$(ROBOT_WS)"
-
-# usage: make robot-setup|deploy ROBOT_HOST=ubuntu@<robot-ip>
-robot-setup: ontology
-	bash $(PKG_DIR)/scripts/deploy_robot.sh setup "$(ROBOT_HOST)" "$(ROBOT_WS)"
-
+# ── Send the code to the Humble robot (see docs/humble_robot_deploy.md) ──
+# make deploy                              copy the project to the robot and build it there
+# make deploy ROBOT_HOST=ubuntu@<new-ip>   if the robot's address changed
 deploy: ontology
-	bash $(PKG_DIR)/scripts/deploy_robot.sh deploy "$(ROBOT_HOST)" "$(ROBOT_WS)"
+	bash $(PKG_DIR)/scripts/deploy_robot.sh "$(ROBOT_HOST)" "$(ROBOT_WS)"
 
 # ── Real TurtleBot3 Burger (ROADMAP Phases 10/14, see docs/real_robot_runbook.md) ──
 real-bringup:

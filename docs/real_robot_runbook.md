@@ -11,21 +11,10 @@ turtlebot3_bringup robot.launch.py      Nav2 (make real-nav), keepout filter
 ```
 
 ## Humble robot: everything runs on the Pi
-The PC (Jazzy) is for development and Gazebo. The robot (Humble) runs the whole
-stack itself, and the two never need to talk to each other. Where the text below
-says "laptop" for Nav2 or the ontology nodes, run them on the Pi instead.
-
-```
-make robot          # copy code, build on the robot, start the driver, drive with the keyboard
-make robot-demo     # same, but Nav2 + ontology (refuses until the site is calibrated)
-make robot-check    # start the driver, test LiDAR and motors, stop (no movement)
-make robot-stop     # stop anything left running on the robot
-make robot-setup    # first time, or after changing launch files, config or dependencies
-```
-Add `ROBOT_HOST=ubuntu@<ip>` if the robot's address changes. The password is asked once per command.
-Humble versions of the Nav2 settings and navigation launch are in `humble/`;
-`robot-setup` puts them on the robot. Use a different `ROS_DOMAIN_ID` on the PC
-than the robot's (30), so a simulation can never command the real robot.
+The PC (Jazzy) is for development and Gazebo; the robot (Humble) runs the stack itself.
+Send the code with one command: `make deploy`. Full explanation and the Jazzy/Humble
+differences: [humble_robot_deploy.md](humble_robot_deploy.md). Where the text below says
+"laptop" for Nav2 or the ontology nodes, run them on the Pi instead.
 
 ## 0. Once per machine
 - Same ROS 2 Jazzy, same `ROS_DOMAIN_ID` on both (`export ROS_DOMAIN_ID=30`),

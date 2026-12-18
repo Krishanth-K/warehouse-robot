@@ -61,4 +61,16 @@ This means:
 
 ---
 
-*Last updated: 2026-07-01*
+## Two ROS distros: PC = Jazzy, robot = Humble
+
+Develop and simulate (Gazebo) on the PC in **Jazzy**; the real robot runs **Humble** and must
+not be reflashed. They never communicate over ROS. Keep **one codebase** that works on both:
+distro differences go through `$ROS_DISTRO` (see `startover/distro.py`), and the two files
+that cannot be shared live in `humble/` (copy any change to `config/nav2_params.yaml` or
+`launch/navigation.launch.py` there too). Send code to the robot with `make deploy`.
+Details: `docs/humble_robot_deploy.md`. Do not run anything that moves the robot without the
+owner present, and never delete files on the robot.
+
+---
+
+*Last updated: 2026-12-18*
